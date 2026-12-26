@@ -14,7 +14,7 @@ A native Windows player on Stremio's open source core. It races sources to start
 [![Version](https://img.shields.io/github/v/release/sankar-0/Rustemio?style=for-the-badge&label=version&labelColor=16171c&color=e9ebf1)](https://github.com/sankar-0/Rustemio/releases/latest)
 ![Rust](https://img.shields.io/badge/core-native%20rust-9aa1b5?style=for-the-badge&logo=rust&logoColor=white&labelColor=16171c)
 ![Windows](https://img.shields.io/badge/windows-64--bit-5d6477?style=for-the-badge&labelColor=16171c)
-![Languages](https://img.shields.io/badge/english-%D8%B9%D8%B1%D8%A8%D9%8A-3c4152?style=for-the-badge&labelColor=16171c)
+![Languages](https://img.shields.io/badge/languages-english%20%2B%20arabic-3c4152?style=for-the-badge&labelColor=16171c)
 
 <br>
 
@@ -29,6 +29,8 @@ A native Windows player on Stremio's open source core. It races sources to start
 <br>
 
 <img src="docs/home.png" alt="Home page with a featured film, streaming services and popular movies">
+
+<br><br>
 
 </div>
 
