@@ -1,59 +1,150 @@
-# Rustemio
+<div align="center">
 
-تطبيق أفلام ومسلسلات لويندوز بلغة Rust، يستخدم نواة ستريميو الرسمية (`stremio-core`) وواجهة أصلية بدون متصفح.
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="docs/logo-light.png">
+  <img src="docs/logo-dark.png" width="420" alt="Rustemio">
+</picture>
 
-- التشغيل: `dist\rustemio.exe`. ما يحتاج ستريميو مثبتًا: محرك التشغيل (`libmpv-2.dll` و`stremio-runtime.exe` و`server.js`) موجود في `dist\engine`، وأصله في مجلد `engine`.
-- التثبيت: `dist\RustemioSetup.exe` ملف واحد، يثبّت لمستخدم الجهاز في `%LOCALAPPDATA%\Programs\Rustemio` بدون صلاحيات مدير. تشغيله مرة ثانية يحدّث النسخة ويبقي الإعدادات. محرك التشغيل مضمّن فيه. خيارات سطر الأوامر: `/silent` و`/dir=` و`/nodesktop`، وللإزالة `uninstall.exe /uninstall /silent`.
-- البناء (يجهّز ملف التثبيت أيضًا): `powershell -ExecutionPolicy Bypass -File build.ps1`
-- البيانات والحساب محفوظة في مجلد `data` بجانب البرنامج. الملف `data\store\profile.json` فيه جلسة الدخول، فلا تشاركه.
-- لا تنشر `assets\fonts` كملفات منفصلة: رخصة خط ثمانية تسمح بتضمينه داخل البرنامج فقط.
-- قبل نشر البرنامج للناس: `stremio-runtime.exe` و`server.js` ملك شركة ستريميو وليست مفتوحة المصدر، ونشرها يحتاج إذنهم. `libmpv-2.dll` برخصة GPL/LGPL.
+### Movies and series, without the weight.
 
-## اللغة
-الواجهة بالعربية أو الإنجليزية من الإعدادات ← عام، وينقلب اتجاهها مع اللغة. النصوص مكتوبة بالعربي في الكود وترجمتها في `src\lang.rs`، والاختبار `all_texts_have_english` يفشل إذا نقصت ترجمة. نافذة التثبيت بالعربي فقط.
+A native Windows player on Stremio's open source core. It races sources to start fast,<br>gives you full control of subtitles, and has no browser inside.
 
-## السرعة
-- «الجودة المفضلة» تتقدم على السرعة: مع 4K ينتظر البرنامج مصادر 4K لين 10 ثواني قبل ما ينزل لغيرها.
-- مع «أنا أختار المصدر» يتصل البرنامج بأول خمسة مصادر وأنت في القائمة، وبأي مصدر يوقف عليه المؤشر، ويكتب «جاهز» على اللي يبدأ فورًا. يُوقف من «تجهيز الحلقة مسبقًا».
-- زر المصادر داخل المشغّل يبدّل المصدر ويكمل من نفس الثانية، وقائمة الجودات فوق المصادر تصفّيها.
-- عند تشغيل حلقة تتسابق عدة مصادر مع بعض، ويشتغل أول واحد يوصّل بيانات فعلًا، فالمصدر الميت ما يعطّلك.
-- تتجهز الحلقة قبل الضغط، عند فتح صفحتها أو وقوف المؤشر عليها. هذا يدخل شبكات التورنت ويستهلك بيانات، ويُضبط أو يُوقف من الإعدادات ← التشغيل ← «تجهيز الحلقة مسبقًا».
+<br>
 
-- وقت البداية يعتمد في الآخر على عدد من يشاركون الملف وسرعتهم. الانتقال لحلقة ثانية من نفس ملف الموسم أسرع، لأن الاتصال يبقى مفتوحًا.
-- الإعدادات ← التشغيل: «قبل بداية الحلقة» توقفها على أول لقطة لين تختار الترجمة، و«مصدر التشغيل» يخليك تختار المصدر بنفسك.
+[![Version](https://img.shields.io/github/v/release/sankar-0/Rustemio?style=for-the-badge&label=version&labelColor=16171c&color=e9ebf1)](https://github.com/sankar-0/Rustemio/releases/latest)
+![Rust](https://img.shields.io/badge/core-native%20rust-9aa1b5?style=for-the-badge&logo=rust&logoColor=white&labelColor=16171c)
+![Windows](https://img.shields.io/badge/windows-64--bit-5d6477?style=for-the-badge&labelColor=16171c)
+![Languages](https://img.shields.io/badge/english-%D8%B9%D8%B1%D8%A8%D9%8A-3c4152?style=for-the-badge&labelColor=16171c)
 
-## المنصات والسلاسل وطاقم العمل
-- الرئيسية: صف المنصات (كل منصة تفتح صفحة بأفلامها ومسلسلاتها)، وصف سلاسل الأفلام.
-- صفحة العمل: «المشاهدة على»، وطاقم العمل (الضغط على الممثل يفتح أعماله)، وباقي السلسلة، وأعمال مشابهة.
-- كل ميزة لها خيار إطفاء في الإعدادات ← المميزات، وهناك أيضًا زر التشغيل على البوستر ودولتك.
-- الطاقم والسلاسل من إضافة TMDB. المنصات والمشابهة و«المشاهدة على» من JustWatch عن طريق واجهة موقعهم غير الموثّقة: قد تتغير بدون إنذار، ونشر البرنامج للناس يحتاج اتفاقًا معهم. يُرسل لهم اسم العمل المفتوح ورمز الدولة.
-- شعارات المنصات في `src\logos.rs` من ويكيميديا كومنز، وهي علامات تجارية لأصحابها.
-- مع «أنا أختار المصدر» تطلع المصادر بعد زر شاهد، والعمل اللي شاهدته من قبل يكمل من نفس مصدره («الرجوع لنفس المصدر» في الإعدادات ← التشغيل).
+<br>
 
-## قائمة الحلقات داخل المشغّل
-الزر النصف دائري على يمين الشاشة (أو حرف E) يفتح المواسم والحلقات، والضغط على حلقة ينقلك لها مباشرة.
+[**Download**](https://github.com/sankar-0/Rustemio/releases/latest/download/RustemioSetup.exe) ·
+[Features](#features) ·
+[Install](#install) ·
+[Shortcuts](#shortcuts) ·
+[Privacy](#privacy) ·
+[Build](#build) ·
+[العربية](README.ar.md)
 
-## تخطي المقدمة والحلقة التالية
-أوقات المقدمة والملخص والنهاية تؤخذ من فصول الملف، وإذا ما فيه فمن introdb.app وtheintrodb.org (يُرسل لهما رقم المسلسل في IMDb ورقم الموسم والحلقة فقط). الخيارات في الإعدادات ← التشغيل. زر «85 ثانية» (تقديم تقريبي إذا ما عُرف وقت المقدمة) مطفي من الأساس، ويُشغّل من نفس المكان.
+<br>
 
-## البحث
-- بالاسم: عربي أو إنجليزي مهما كانت لغة الواجهة، ويتحمّل الأخطاء الإملائية والكلمات الملصوقة. فيه قائمة مدمجة بنحو 29 ألف عمل (`assets\titles.tsv.gz` من ويكي بيانات، تتجدد بـ `node tools/titles/make.js`)، ويكمّلها اقتراحات IMDb وTMDB.
-- بالقصة: أربع كلمات أو أكثر تُبحث في مقالات ويكيبيديا العربية والإنجليزية. ويكيبيديا تحدّ عدد الطلبات، فبعد بحثين أو ثلاثة متتالية قد يطلب الانتظار دقيقة.
-- نص البحث يُرسل إلى IMDb وTMDB وإضافاتك، ونص القصة إلى ويكيبيديا، والنص العربي إلى ترجمة قوقل إذا احتاج ترجمة.
+<img src="docs/home.png" alt="Home page with a featured film, streaming services and popular movies">
 
-## الترجمة
-- «ترتيب مصادر الترجمة» في الإعدادات ← الترجمة: اسحب المصدر المفضل فوق. إذا ما عنده ترجمة بلغتك ننتقل للي تحته، وقائمة الترجمات في المشغّل تمشي على نفس الترتيب.
-- «التنسيق»: نوع الخط ولونه وحجمه وارتفاعه، والإطار والظل والصندوق. الترجمات المصوّرة (PGS وDVD) يتغير حجمها وارتفاعها فقط، ومنها زر يحوّل لترجمة نصية بنفس اللغة.
-- «المزامنة»: ابحث عن الجملة التي سمعتها واضغطها، ويتعدل التأخير تلقائيًا. ترجمات الإضافات تطلع كل أسطرها على طول. ومع الترجمة المدمجة تطلع أسطر ملف من الإضافات بنفس اللغة، وإذا اخترت سطرًا تنتقل الترجمة لذلك الملف مضبوطًا؛ وإذا ما فيه ملف بنفس اللغة تطلع الأسطر التي مرّت فقط.
+</div>
 
-## التصاميم والثيمات والأعلام
-ستة تصاميم جاهزة في الإعدادات ← التصميم، مع تعديل القائمة والعرض الكبير والبطاقات والزوايا، وثمانية ثيمات ألوان. صور الأعلام من flagcdn.com وتُحفظ محليًا بعد أول مرة.
+> [!NOTE]
+> Rustemio is an independent project. It is not made by or affiliated with Stremio, and it hosts no content: what you can play depends on the add-ons you install.
 
-## اختصارات المشغّل
-مسافة: إيقاف وتشغيل · الأسهم: تقديم وصوت · Enter تخطي المقدمة أو الحلقة التالية · E قائمة الحلقات · S الترجمة · G المزامنة · A الصوت · N الحلقة التالية · M كتم · [ ] السرعة · F ملء الشاشة · Esc خروج
+## Features
 
-## التحديثات
+<table>
+<tr>
+<td width="50%" valign="top">
 
-التطبيق يشوف إصدارات GitHub في المستودع المكتوب في `assets/update-repo.txt`، ويحمّل المثبّت ويتأكد من بصمته قبل ما يشغله. الإعدادات: الإعدادات ← التحديثات (الإشعار، ونسخ البيتا).
+### Starts fast
+Several sources are tried at once and the first one that really delivers plays. The next click is prepared before you make it, and sources that can start quickly are marked **Ready**.
 
-نشر إصدار: ارفع `version` في `Cargo.toml` (والبيتا مثل `0.3.0-beta.1`)، واكتب `releases/<الإصدار>.md` بالعربي ثم `---` ثم الإنجليزي، ثم `build.ps1` ثم `node tools/release.js`.
+</td>
+<td width="50%" valign="top">
+
+### Subtitles your way
+Font, colour, size, height, outline, shadow and box. Drag your subtitle sources into order, and fix timing by picking the line you just heard.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### Search that understands
+Type a title in any spelling, in English or Arabic. Forgot the name? Describe the story instead.
+
+</td>
+<td valign="top">
+
+### Made for binge watching
+Skip intros and recaps, jump to the next episode, and open the episode list without leaving the player.
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+### More than a list
+Browse by streaming service, film series or cast, and see where a title is streaming in your country.
+
+</td>
+<td valign="top">
+
+### Looks like you want
+Six layouts, eight colour themes, your own accent colour, and a full right-to-left interface in Arabic.
+
+</td>
+</tr>
+</table>
+
+It works with Stremio add-ons, and with your Stremio account if you want your library in sync. Optional features each have a switch in Settings.
+
+<div align="center">
+<img src="docs/details.png" alt="A film's page with its cast and where to watch it">
+<br><br>
+<img src="docs/subtitles.png" width="49%" alt="Subtitle settings with sources in order"> <img src="docs/layouts.png" width="49%" alt="Six ready layouts">
+</div>
+
+## Install
+
+1. Download [**RustemioSetup.exe**](https://github.com/sankar-0/Rustemio/releases/latest/download/RustemioSetup.exe) and run it. It needs no admin rights and nothing else on the PC.
+2. Pick a language. It starts in English, with Arabic one click away.
+
+The installer is not code signed, so Windows may warn about an unknown publisher. New versions show up inside the app, which checks each download against its published SHA-256 before running it. Turn the notice off, or beta versions on, in **Settings → Updates**.
+
+## Shortcuts
+
+| Key | Action | Key | Action |
+|:--|:--|:--|:--|
+| <kbd>Space</kbd> | Play or pause | <kbd>S</kbd> | Subtitles |
+| <kbd>←</kbd> <kbd>→</kbd> | Seek | <kbd>G</kbd> | Subtitle sync |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Volume | <kbd>A</kbd> | Audio track |
+| <kbd>Enter</kbd> | Skip intro, or next episode | <kbd>[</kbd> <kbd>]</kbd> | Speed |
+| <kbd>E</kbd> | Episode list | <kbd>M</kbd> | Mute |
+| <kbd>N</kbd> | Next episode | <kbd>F</kbd> | Full screen |
+
+## Privacy
+
+Settings, library and sign-in stay in the `data` folder beside the app. Some features ask outside services:
+
+| Feature | Who gets what |
+|:--|:--|
+| Title search | IMDb, TMDB and your add-ons get the search text |
+| Story search | Wikipedia gets the text; Arabic text may go to Google Translate |
+| Services, similar titles, where to watch | JustWatch gets the title and your country code |
+| Skip intro | introdb.app and theintrodb.org get the IMDb id, season and episode |
+| Updates | GitHub is asked for the list of releases |
+
+Never share `data\store\profile.json`: it holds your session.
+
+## Build
+
+<details>
+<summary>Building from source</summary>
+
+<br>
+
+You need rustup with the `stable-x86_64-pc-windows-gnu` toolchain.
+
+1. Put Thmanyah Serif Display (Medium, Bold and Black, `.otf`) in `assets\fonts`. Its licence allows embedding but not sharing the files, so they are not in this repository.
+2. Put `libmpv-2.dll`, `stremio-runtime.exe` and `server.js` in `engine`, or have Stremio installed for the first build.
+3. Run:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build.ps1
+```
+
+The app and its installer end up in `dist`.
+
+To publish, raise `version` in `Cargo.toml` (`0.3.0-beta.1` is a beta), write `releases/<version>.md` in English, then `---`, then Arabic, build, and run `node tools/release.js`.
+
+</details>
+
+## Credits
+
+Built on [stremio-core](https://github.com/Stremio/stremio-core) and [mpv](https://mpv.io). `stremio-runtime.exe` and `server.js` belong to Stremio and are not open source. Service logos and film artwork belong to their owners.

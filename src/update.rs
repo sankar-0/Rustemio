@@ -66,10 +66,11 @@ async fn fetch(rel: Release, got: Arc<AtomicU32>) -> Result<std::path::PathBuf, 
     std::fs::rename(&part, &to).map_err(|e| e.to_string())?;
     Ok(to)
 }
-/// Notes are written in Arabic, then a line of dashes, then in English.
+/// Notes hold both languages with a line of dashes between, in either order.
 fn notes(s: &str) -> String {
     let s = s.replace('\r', "");
-    let (ar, en) = s.split_once("\n---\n").unwrap_or((&s, &s));
+    let (a, b) = s.split_once("\n---\n").unwrap_or((&s, &s));
+    let (ar, en) = if is_arabic(a) { (a, b) } else { (b, a) };
     crate::lang::pick(ar, en).lines().map(|l| l.trim().trim_start_matches(['#', '*', '-']).trim().replace("**", "")).filter(|l| !l.is_empty()).take(9).map(|l| format!("•  {l}")).collect::<Vec<_>>().join("\n") // ar
 }
 

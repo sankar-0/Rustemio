@@ -12,7 +12,7 @@ const body = fs.readFileSync(`releases/${ver}.md`, 'utf8').replace(/\r/g, ''), f
 const exe = fs.readFileSync('dist/rustemio.exe');
 for (const s of [ver, repo]) if (!exe.includes(s)) die(`dist/rustemio.exe does not contain "${s}": run build.ps1 again`);
 if (fs.statSync(file).mtimeMs < fs.statSync('dist/rustemio.exe').mtimeMs) die('the installer is older than the app: run build.ps1 again');
-if (!body.includes('\n---\n')) die('the notes need Arabic, a line of ---, then English');
+if (!body.includes('\n---\n')) die('the notes need English, a line of ---, then Arabic');
 console.log(`${repo}  v${ver}${ver.includes('-') ? '  (beta)' : ''}  ${(data.length / 1e6).toFixed(1)} MB  sha256 ${sha}`);
 if (process.argv.includes('--dry')) process.exit(0);
 const cred = execFileSync('git', ['credential', 'fill'], { input: `protocol=https\nhost=github.com\nusername=${repo.split('/')[0]}\n\n`, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: '0' }, stdio: ['pipe', 'pipe', 'ignore'] }).toString();

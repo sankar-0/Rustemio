@@ -174,7 +174,13 @@ fn main() -> Result<()> {
         let icon = LoadImageW(None, &HSTRING::from(env::exe_dir().join("rustemio.ico").as_os_str()), IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE).map(|h| HICON(h.0)).unwrap_or_default();
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst, lpszClassName: class, hIcon: icon, ..Default::default() });
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(DefWindowProcW_), hInstance: inst, lpszClassName: w!("RustemioVideo"), hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0), ..Default::default() });
-        let cfg: Cfg = env::load("rustemio").ok().flatten().unwrap_or_default();
+        let mut cfg: Cfg = env::load("rustemio").ok().flatten().unwrap_or_default();
+        // The interface starts in English since 0.2.1. Whoever used it before without choosing a language had Arabic, and keeps it.
+        let saved: Option<serde_json::Value> = env::load("rustemio").ok().flatten();
+        let used = saved.is_some() || std::fs::read_dir(env::DATA.join("http")).is_ok_and(|mut d| d.next().is_some());
+        if used && saved.as_ref().is_none_or(|v| v.get("lang").is_none()) { cfg.lang = "ar".into(); }
+        if used && cfg.lang == "ar" && saved.as_ref().is_none_or(|v| v.get("arabic").is_none()) { cfg.arabic = true; }
+        if saved.is_none() { env::store("rustemio", serde_json::to_vec_pretty(&cfg).ok()); }
         lang::set(cfg.lang == "en");
         let dpi = GetDpiForSystem() as i32;
         let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));

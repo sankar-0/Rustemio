@@ -79,7 +79,7 @@ static class Work {
     }
     /// Language of the copy installed there, if any.
     public static string LangOf(string dir) {
-        try { var m = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(Path.Combine(dir, "data", "store", "rustemio.json")), "\"lang\"\\s*:\\s*\"(ar|en)\""); return m.Success ? m.Groups[1].Value : null; } catch { return null; }
+        try { var m = System.Text.RegularExpressions.Regex.Match(File.ReadAllText(Path.Combine(dir, "data", "store", "rustemio.json")), "\"lang\"\\s*:\\s*\"(ar|en)\""); return m.Success ? m.Groups[1].Value : "ar"; } catch { return Directory.Exists(Path.Combine(dir, "data")) ? "ar" : null; }
     }
     static void Replace(string tmp, string to) {
         // The program may need a moment to let go of its file after its window has closed.
@@ -125,9 +125,9 @@ static class Work {
         if (!string.Equals(Self, un, StringComparison.OrdinalIgnoreCase)) { File.Copy(Self, un + ".new", true); Replace(un + ".new", un); }
         // The library, the settings and the Arabic titles; caches fill up again by themselves.
         if (data != null) foreach (var d in new[] { "ar", "store" }) CopyTree(Path.Combine(data, d), Path.Combine(dir, "data", d));
-        // A first start in English opens in English; Arabic is the app's own default.
+        // A first start opens in the language chosen here. A folder that has been used before keeps its own.
         var cfg = Path.Combine(dir, "data", "store", "rustemio.json");
-        if (Say.En && !File.Exists(cfg)) { Directory.CreateDirectory(Path.GetDirectoryName(cfg)); File.WriteAllText(cfg, "{\"lang\": \"en\", \"arabic\": false}"); }
+        if (!File.Exists(cfg) && !Directory.Exists(Path.Combine(dir, "data"))) { Directory.CreateDirectory(Path.GetDirectoryName(cfg)); File.WriteAllText(cfg, Say.En ? "{\"lang\": \"en\", \"arabic\": false}" : "{\"lang\": \"ar\", \"arabic\": true}"); }
         Link(MenuLink, dir);
         if (desktop) Link(DesktopLink, dir);
         using (var k = Registry.CurrentUser.CreateSubKey(Key)) {
@@ -173,7 +173,7 @@ static class Program {
         bool remove = has("/uninstall"), silent = has("/silent"), update = has("/update") && !remove;
         var lang = args.Where(x => x.StartsWith("/lang=", StringComparison.OrdinalIgnoreCase)).Select(x => x.Substring(6)).FirstOrDefault();
         var dir = given ?? (remove ? Path.GetDirectoryName(Work.Self) : Work.DefaultDir());
-        lang = lang ?? Work.LangOf(dir) ?? System.Globalization.CultureInfo.InstalledUICulture.TwoLetterISOLanguageName;
+        lang = lang ?? Work.LangOf(dir) ?? "en";
         Say.En = lang != "ar";
         // A program cannot delete its own file, so removal runs from a copy in the temp folder.
         if (remove && !has("/copy")) {
