@@ -121,10 +121,12 @@ pub struct Cfg {
     pub quick: bool,
     /// Facts about a source with signs, instead of the add-on's own text.
     pub src_tidy: bool,
+    /// A source that is too slow is replaced by itself.
+    pub swap: bool,
     pub lucky: bool,
 }
 impl Default for Cfg {
-    fn default() -> Self { Cfg { quality: 1080, torrent: 1, arabic: false, tmdb_key: String::new(), scale: 100, volume: 100., auto_fallback: true, torrents: false, theme: "midnight".into(), preload: 2, pick: 400, buffer: 80, cache_gb: 2, poster: 100, look: Default::default(), motion: true, start: 0, sub: Default::default(), skip: 0, jump: false, lang: "en".into(), open: 0, on_top: false, accent: 0, titles: true, speed: 1., auto_full: false, fit: 0, fine: false, hide: 3, wheel_vol: true, vol_max: 150, even: false, no_sdh: false, ask_sub: false, sub_order: vec![], sub_from: String::new(), ask_src: false, same_src: true, src_first: false, card_play: false, services: true, sets: true, set_row: true, cast: true, similar: true, offers: true, country: "SA".into(), up_note: true, beta: false, up_seen: String::new(), ai_sub: 1, links: true, sub_font: String::new(), ai_key: String::new(), quick: true, src_tidy: true, lucky: true } }
+    fn default() -> Self { Cfg { quality: 1080, torrent: 1, arabic: false, tmdb_key: String::new(), scale: 100, volume: 100., auto_fallback: true, torrents: false, theme: "midnight".into(), preload: 2, pick: 400, buffer: 80, cache_gb: 2, poster: 100, look: Default::default(), motion: true, start: 0, sub: Default::default(), skip: 0, jump: false, lang: "en".into(), open: 0, on_top: false, accent: 0, titles: true, speed: 1., auto_full: false, fit: 0, fine: false, hide: 3, wheel_vol: true, vol_max: 150, even: false, no_sdh: false, ask_sub: false, sub_order: vec![], sub_from: String::new(), ask_src: false, same_src: true, src_first: false, card_play: false, services: true, sets: true, set_row: true, cast: true, similar: true, offers: true, country: "SA".into(), up_note: true, beta: false, up_seen: String::new(), ai_sub: 1, links: true, sub_font: String::new(), ai_key: String::new(), quick: true, src_tidy: true, swap: true, lucky: true } }
 }
 
 #[derive(Default, Debug)]
@@ -165,7 +167,7 @@ pub struct App {
     pub rows: Vec<Row>, pub ar_rows: Vec<Row>, pub cont: Rc<Vec<Rc<Card>>>, pub search_rows: Vec<Row>, pub found: Vec<Rc<Card>>, pub story: Vec<Rc<Card>>, pub story_on: u8, pub story_first: bool, pub looking: bool, pub art_at: Option<(String, Instant)>, pub query: String, search_at: Option<Instant>,
     pub disc: Rc<Vec<Rc<Card>>>, pub lib: Rc<Vec<Rc<Card>>>, pub det: Det, pub season: u32, pub show_src: bool,
     pub hero: usize, pub hero_at: Instant, addons_seen: Vec<url::Url>, pub toast: Option<(String, Instant)>, pub up: crate::update::Updates,
-    pub login: Login, warm_home: bool, pub warms: Vec<crate::race::Warm>,
+    pub login: Login, warm_home: bool, pub swaps: Option<(String, u8)>, pub warms: Vec<crate::race::Warm>,
     /// Where the pointer last really moved to, and when it last moved at all.
     still: (f32, f32), still_at: Instant,
     pub tx: mpsc::Sender<Job>, jobs: mpsc::Receiver<Job>,
@@ -301,7 +303,7 @@ impl App {
             hover_card: None, card_seen: false,
             rows: vec![], ar_rows: vec![], cont: Default::default(), search_rows: vec![], found: vec![], story: vec![], story_on: 0, story_first: false, looking: false, art_at: None, query: String::new(), search_at: None,
             disc: Default::default(), lib: Default::default(), det: Det::default(), season: 1, show_src: false,
-            hero: 0, hero_at: now, addons_seen: vec![], toast: None, up: Default::default(), login: Login::default(), warm_home: false, warms: vec![], still: (-1., -1.), still_at: now, tx, jobs, link_poll: None, fullscreen: None, active: true, addons_tab: 0, quit: false, set_tab: 7, want_full: false, full_ours: false, sure: false, last_hash: None, cfg,
+            hero: 0, hero_at: now, addons_seen: vec![], toast: None, up: Default::default(), login: Login::default(), warm_home: false, swaps: None, warms: vec![], still: (-1., -1.), still_at: now, tx, jobs, link_poll: None, fullscreen: None, active: true, addons_tab: 0, quit: false, set_tab: 7, want_full: false, full_ours: false, sure: false, last_hash: None, cfg,
             extra: Default::default(), lists: HashMap::new(), list: String::new(), sets: Default::default(), sets_asked: false, det_len: 780., src_q: 0, src_menu: false, src_rest: None, sub_drag: None, sub_top: 0., origin: Default::default(), played: load("sources").ok().flatten().unwrap_or_default(),
             play_at: std::env::var("RUSTEMIO_PLAY").ok().and_then(|s| { let v: Vec<&str> = s.split(' ').collect(); Some((v.first()?.to_string(), v.get(1)?.to_string(), v.get(2)?.to_string(), v.get(3)?.parse().ok()?)) }),
         };
@@ -724,6 +726,7 @@ impl App {
         self.find_origin();
         self.race_tick();
         self.tick_player();
+        self.tick_rescue();
         self.tick_preload();
         self.tick_update();
         self.tick_warm();

@@ -31,6 +31,8 @@ pub struct Pl {
     early: bool,
     /// Taken over from what was prepared before the click.
     was_ready: bool,
+    /// Since when the picture has been standing still for want of data, and how often that happened.
+    stall: Instant, stalls: u32, jumped_at: Instant,
     /// Address and language of the add-on subtitle being shown; its lines are drawn by us.
     pub own: Option<(String, String)>,
     /// The embedded English subtitle is being turned into Arabic; `own` then stands for the result.
@@ -57,6 +59,17 @@ pub struct Pl {
 impl Pl {
     /// Torrent being opened or played.
     pub fn current(&self) -> Option<String> { self.cur.as_ref().and_then(|c| crate::race::hash_of(&c.stream)) }
+    pub fn source(&self) -> Option<&Src> { self.cur.as_ref() }
+    pub fn by_hand(&self) -> bool { self.manual }
+    pub fn length_known(&self) -> bool { self.dur > 0. }
+    /// Milliseconds the user has been waiting for a picture.
+    pub fn waiting(&self) -> Option<u128> {
+        match self.phase { Phase::Url | Phase::Open if self.again_at.is_none() => Some(self.begun.elapsed().as_millis()), Phase::Playing if self.buffering && !self.paused => Some(self.stall.elapsed().as_millis()),
+            // A jump that has not arrived yet.
+            Phase::Playing if self.seek_to.is_some() && !self.paused => Some(self.jumped_at.elapsed().as_millis()), _ => None }
+    }
+    /// Second the user is at, or has just jumped to.
+    pub fn place(&self) -> f64 { self.seek_to.unwrap_or(if self.visible && self.time > 0. { self.time } else { self.at }) }
     pub fn plays(&self, s: &Src) -> bool {
         self.cur.as_ref().is_some_and(|c| match crate::race::hash_of(&c.stream) { Some(h) => crate::race::hash_of(&s.stream) == Some(h), None => c.stream.source == s.stream.source })
     }
@@ -185,7 +198,7 @@ impl App {
         Pl { phase: Phase::Find, visible: false, title, sub: String::new(), bg: None, logo: None, want: None, any: false, cur: None, queue: VecDeque::new(), tried: vec![], manual: false,
             since: now, begun: now, time: 0., dur: 0., cache: 0., paused: false, buffering: false, muted: false, tracks: vec![], speed: self.pl.as_ref().map_or(self.cfg.speed, |p| p.speed), scale: self.pl.as_ref().map_or(self.cfg.fit, |p| p.scale), sub_delay: 0.,
             menu: Menu::None, moved: now, sent: now, sub_done: false, sub_lang: None, next_closed: false, resume: 0., height: String::new(), seek_to: None,
-            was_ready: false, cue: String::new(), seen: vec![], mark: None, sub_tab: 0, native: false, segs: Segs::default(), chapters: Segs::default(), zone: 0, lead: 0., skipped: 0, ahead: false, jumped: false, early: false, own: None, ai: None, sub_warm: false, asking: false, panel: false, seasons: false, flow: None, flow_at: now, noted: false, placed: (-1., -1.), heard: false, at: 0., peers: 0, again: 0, again_at: None }
+            was_ready: false, stall: now, stalls: 0, jumped_at: now, cue: String::new(), seen: vec![], mark: None, sub_tab: 0, native: false, segs: Segs::default(), chapters: Segs::default(), zone: 0, lead: 0., skipped: 0, ahead: false, jumped: false, early: false, own: None, ai: None, sub_warm: false, asking: false, panel: false, seasons: false, flow: None, flow_at: now, noted: false, placed: (-1., -1.), heard: false, at: 0., peers: 0, again: 0, again_at: None }
     }
     /// Sound languages to look for, the wanted one first: the setting, or else the title's own.
     fn sound(&self) -> String {
@@ -221,7 +234,7 @@ impl App {
     pub fn change_src(&mut self, s: Src) {
         let Some(p) = &self.pl else { return };
         if p.plays(&s) { return self.menu(Menu::None) }
-        let (at, want) = (p.time.max(p.at), p.want.clone());
+        let (at, want) = (p.place(), p.want.clone());
         self.core.send_to(CoreField::Player, Action::Unload);
         if let Some(m) = &self.mpv { m.cmd(&["stop"]); }
         crate::show_video(self, false);
@@ -289,7 +302,7 @@ impl App {
     pub fn play_src(&mut self, s: Src) { let v = self.det.video.clone(); self.play_from(s, v, 0.) }
     /// Plays one source, from second `at` or from where the title was left.
     fn play_from(&mut self, mut s: Src, video: Option<String>, at: f64) {
-        self.race_end(Some(&s.stream));
+        if self.race.as_ref().is_some_and(|r| Some(&r.video) == video.as_ref()) { self.race_park(Some(&s.stream), Some(s.res)); } else { self.race_end(Some(&s.stream)); }
         let start = if at > 5. { at - 3. } else if at > 0. { 0. } else { video.as_deref().map_or(0., |v| self.resume_secs(v)) };
         let mut p = self.new_pl(self.det.name.clone());
         p.want = video.clone();
@@ -351,7 +364,7 @@ impl App {
         self.stop_pre();
     }
     fn stop_pre(&mut self) {
-        if let Some(x) = self.pre.take() && x.url.is_some() && let Some(m) = &self.mpv { m.cmd(&["stop"]); self.mpv_idle = Instant::now(); }
+        if let Some(x) = self.pre.take() && x.url.is_some() && let Some(m) = &self.mpv { m.cmd(&["stop"]); self.mpv_idle = Instant::now(); self.in_use(None, false); }
     }
     /// Opens the likely episode ahead of the click, so playing it only has to reveal the picture.
     pub fn tick_preload(&mut self) {
@@ -413,6 +426,7 @@ impl App {
             m.set("pause", "yes");
             load(m, &url, start, &sound);
         }
+        self.in_use(Some(&s.stream), false);
         if let Some(x) = &mut self.pre { x.url = Some(url); x.evs.clear(); }
     }
     /// Remembers that `video` was tried, so it is not opened over and over.
@@ -437,14 +451,16 @@ impl App {
         let first = matches!(e, Ev::Restart).then(|| x.src.stream.clone());
         x.evs.push(e);
         if let Some(s) = first {
+            self.in_reserve(&s);
             // While the user is choosing, the others stay connected too.
             if self.cfg.ask_src && !self.keeps() { return }
-            self.race_end(Some(&s)); self.last_hash = crate::race::hash_of(&s); }
+            self.race_park(Some(&s), None); self.last_hash = crate::race::hash_of(&s); }
     }
     fn begin(&mut self, mut s: Src) {
         add_trackers(&mut s.stream);
         if let StreamSource::External { external_url: Some(u), .. } = &s.stream.source { crate::open_url(u.as_str()); self.close_player(); return }
         self.warm_stop(&s.stream);
+        self.in_use(Some(&s.stream), true);
         let server = needs_server(&s.stream);
         if self.cfg.torrents != server { self.cfg.torrents = server; self.save_cfg(); }
         if server && let Err(e) = self.server.ensure(self.cfg.torrent) { if let Some(p) = &mut self.pl { p.phase = Phase::Failed(e); } return }
@@ -466,7 +482,7 @@ impl App {
         (p.flow, p.flow_at) = (None, Instant::now());
         p.lead = self.core.read().ctx.profile.settings.next_video_notification_duration as f64 / 1000.;
         p.tracks.clear();
-        if let Some(m) = &self.mpv { m.set("sub-delay", "0"); m.set("sub-visibility", "no"); m.set("speed", &speed.to_string()); }
+        if let Some(m) = &self.mpv { m.set("cache-pause-wait", "1"); m.set("sub-delay", "0"); m.set("sub-visibility", "no"); m.set("speed", &speed.to_string()); }
         self.fit(fit);
     }
     fn load_core_player(&mut self) {
@@ -511,7 +527,8 @@ impl App {
     pub fn close_player(&mut self) {
         if self.pl.take().is_none() { return }
         if std::mem::take(&mut self.full_ours) && self.fullscreen.is_some() { crate::toggle_fullscreen(self); }
-        self.race_end(None);
+        self.race_park(None, None);
+        self.in_use(None, false);
         self.pre = None;
         self.focus = None;
         if let Some(m) = &self.mpv { m.cmd(&["stop"]); m.set("pause", "no"); }
@@ -598,7 +615,7 @@ impl App {
         }
         let (cur, want) = (p.cur.as_ref().map(|c| c.stream.source.clone()), p.want.clone().unwrap_or_default());
         // Another source is ready while this one is still opening.
-        let behind = matches!(p.phase, Phase::Url | Phase::Open) && self.race_other(&want, cur.as_ref());
+        let behind = !p.manual && matches!(p.phase, Phase::Url | Phase::Open) && self.race_other(&want, cur.as_ref());
         let Some(p) = &mut self.pl else { return };
         match p.phase.clone() {
             Phase::Find => {
@@ -724,6 +741,7 @@ impl App {
                     let (time, duration) = ((p.time * 1000.) as u64, (p.dur * 1000.) as u64);
                     self.core.send_to(CoreField::Player, Action::Player(ActionPlayer::TimeChanged { time, duration, device: "mpv".into() }));
                 }
+                if (p.buffering || p.seek_to.is_some()) && p.flow_at.elapsed().as_millis() > 600 && let (Some(b), Some(h)) = (self.server.url(), p.current()) { p.flow_at = Instant::now(); crate::race::ask_flow(b, h, self.tx.clone()); }
                 self.auto_subs();
                 self.tick_ai();
             }
@@ -803,12 +821,20 @@ impl App {
         let (mut first, zone, mut note) = (None, p.zone, None);
         match e {
             Ev::Num(k, v) => match k.as_str() {
-                "time-pos" => { p.time = v; if p.seek_to.is_some_and(|s| (s - v).abs() < 8.) { p.seek_to = None; } let z = p.zone_at(v); if z != p.zone { p.zone = z; redraw = true; } }
+                "time-pos" => { p.time = v; if p.seek_to.is_some_and(|s| (s - v).abs() < 8. || p.jumped_at.elapsed().as_millis() > 1500) { p.seek_to = None; } let z = p.zone_at(v); if z != p.zone { p.zone = z; redraw = true; } }
                 "duration" => p.dur = v, "demuxer-cache-time" => p.cache = v,
                 "volume" => self.cfg.volume = v, _ => redraw = false,
             },
             Ev::Text(k, v) => match k.as_str() {
-                "pause" => p.paused = v == "yes", "mute" => p.muted = v == "yes", "paused-for-cache" => { p.buffering = v == "yes"; redraw = true; }
+                "pause" => p.paused = v == "yes", "mute" => p.muted = v == "yes", "paused-for-cache" => {
+                    p.buffering = v == "yes";
+                    if p.buffering && p.phase == Phase::Playing {
+                        (p.stall, p.stalls) = (Instant::now(), p.stalls + 1);
+                        // One longer stop is easier to bear than one every few seconds.
+                        if let Some(m) = &self.mpv { m.set("cache-pause-wait", match p.stalls { 1 => "2", 2 => "5", _ => "10" }); }
+                    }
+                    redraw = true;
+                }
                 "video-params/h" => p.height = v,
                 "sub-text" if p.own.is_some() => redraw = false,
                 "sub-text" => {
@@ -861,7 +887,7 @@ impl App {
         self.own_cue();
         if let Some((s, video)) = first {
             if self.cfg.ask_sub && self.pl.as_ref().is_some_and(|p| p.at == 0.) { self.ask_subs(); }
-            self.race_end(s.as_ref());
+            self.race_park(s.as_ref(), None);
             self.last_hash = s.as_ref().and_then(crate::race::hash_of);
             if self.cfg.skip < 2 && let Some(v) = video { self.load_segs(&v); }
         }
@@ -909,6 +935,7 @@ impl App {
         let Some(p) = &mut self.pl else { return };
         let to = to.clamp(0., (p.dur - 1.).max(0.));
         p.seek_to = Some(to);
+        p.jumped_at = Instant::now();
         p.moved = Instant::now();
         let (time, duration) = ((to * 1000.) as u64, (p.dur * 1000.) as u64);
         if let Some(m) = &self.mpv { m.cmd(&["seek", &format!("{to:.2}"), how]); }
@@ -1063,7 +1090,7 @@ impl App {
                 self.g.text(&clock(f as f64 * dur), b, t(14., W::Bold, ONA).center().mid());
             }
         }
-        self.slider(bar, |a, f, done| if let Some(p) = &mut a.pl { let to = f as f64 * p.dur; p.seek_to = Some(to); p.moved = Instant::now(); if done { a.seek(to); } });
+        self.slider(bar, |a, f, done| if let Some(p) = &mut a.pl { let to = f as f64 * p.dur; p.seek_to = Some(to); p.moved = Instant::now(); p.jumped_at = p.moved; if done { a.seek(to); } });
         let y = h - 68. - up;
         let mut x = 28. + m;
         let mut b = |a: &mut App, i: &'static str, f: fn(&mut App)| { a.button(r(x, y, 46., 46.), i, "", false, f); x += 54.; };

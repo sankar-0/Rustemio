@@ -485,7 +485,7 @@ impl App {
                 if q == only || self.hov(a) { self.g.fill(a, 10., C(0xffffff, if q == only { 0.16 } else { 0.08 })); }
                 self.g.text(&name(q), r(a.x + 50., a.y, a.w - 64., a.h), t(15., W::Bold, HI).mid());
                 self.g.text(&n.to_string(), r(a.x + 14., a.y, 40., a.h), t(13., W::Medium, DIM).body().left().mid());
-                self.hit(a, move |a| { a.src_q = q; a.src_menu = false; a.scrolls.remove("src"); });
+                self.hit(a, move |a| { a.src_q = q; a.src_menu = false; a.scrolls.remove("src"); a.race_look(); });
             }
         }
     }
@@ -764,6 +764,7 @@ impl App {
                 self.opt(&mut y, "الجودة المفضلة", "زر شاهد يبدأ بهذي الجودة، وينزل لغيرها إذا ما توفرت أو ما اشتغلت", c.quality, vec![("720p", 720), ("1080p", 1080), ("4K", 2160)], |a, v| { a.cfg.quality = v; a.save_cfg(); });
                 self.opt(&mut y, "سرعة التورنت", "الأعلى يفتح اتصالات أكثر", c.torrent, vec![("متوازن", 0), ("سريع", 1), ("الأسرع", 2)], |a, v| { a.cfg.torrent = v; a.save_cfg(); if a.pl.is_none() { a.server.stop(); } });
                 self.on_off(&mut y, "الانتقال التلقائي", "يجرّب المصدر التالي إذا تعطل الأول", c.auto_fallback, |a, v| { a.cfg.auto_fallback = v; a.save_cfg(); });
+                self.on_off(&mut y, "تبديل المصدر البطيء", "إذا تأخر أو قطّع، ننتقل لأسرع منه بنفس الجودة ومن نفس اللحظة", c.swap, |a, v| { a.cfg.swap = v; a.save_cfg(); });
                 self.on_off(&mut y, "الحلقة التالية تلقائيًا", "", s.binge_watching, |a, v| a.settings(|s| s.binge_watching = v));
                 self.opt(&mut y, "تخطي المقدمة", "الأوقات من فصول الملف، ثم من موقعي IntroDB وTheIntroDB", c.skip, vec![("زر", 0), ("تلقائي", 1), ("إيقاف", 2)], |a, v| { a.cfg.skip = v; a.save_cfg(); });
                 self.on_off(&mut y, "زر تقديم 85 ثانية", "يطلع أول الحلقة إذا ما عرفنا وقت المقدمة، ويختفي بعد ما تضغطه", c.jump, |a, v| { a.cfg.jump = v; a.save_cfg(); });

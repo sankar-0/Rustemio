@@ -104,6 +104,7 @@ impl App {
         let torrent = matches!(s.stream.source, StreamSource::Torrent { .. });
         let mut facts: Vec<(&'static str, String, C)> = vec![];
         if let Some(n) = i.seeds { facts.push((icons::USER, n.to_string(), if n >= 20 { raw(0x8fe0a0) } else if n >= 5 { raw(0xf2d479) } else { raw(0xff8a80) })); }
+        if let Some(n) = self.race_speed(s) { facts.push((icons::SPEED, format!("{:.1} MB/s", n as f64 / 1e6), if n > 2_000_000 { raw(0x8fe0a0) } else if n > 700_000 { raw(0xf2d479) } else { raw(0xff8a80) })); }
         if let Some(n) = i.size { facts.push((icons::DISK, size_text(n), HI)); }
         if !i.sound.is_empty() { facts.push((icons::AUDIO, i.sound.join(" "), MUTED)); }
         let site = if i.site.is_empty() { s.addon.clone() } else { i.site.clone() };

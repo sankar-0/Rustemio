@@ -31,6 +31,8 @@ const WORDS: &[(&str, &str)] = &[
     ("ترتيب معلومات المصادر", "Tidy source details"), ("الجودة والمشاركين والحجم والصوت واللغات بأيقونات، بدل نص الإضافة", "Quality, peers, size, sound and languages with icons, instead of the add-on's text"),
     ("محرك التشغيل جاهز دائمًا", "Keep the engine ready"), ("يشتغل مع فتح التطبيق ويبدأ بأعمال «أكمل المشاهدة» قبل ما تضغط. يستهلك ذاكرة وبيانات أكثر", "Starts with the app and begins loading Continue watching before you click. Uses more memory and data"),
     ("الذكاء الاصطناعي", "AI translation"), ("حسب الترتيب", "By the order"),
+    ("تبديل المصدر البطيء", "Replace a slow source"), ("إذا تأخر أو قطّع، ننتقل لأسرع منه بنفس الجودة ومن نفس اللحظة", "When it is late or keeps stopping, a faster one of the same quality takes over at the same moment"),
+    ("المصدر كان بطيء، بدّلناه بأسرع منه بنفس الجودة", "That source was slow. A faster one of the same quality took over"),
     ("خطك الخاص", "Your own font"), ("اختر ملف خط", "Choose a font"), ("الملف هذا ما هو خط صالح", "This file is not a usable font"), ("ما قدرنا نحفظ الخط", "Could not save the font"),
     ("فاجئني", "Surprise me"), ("زر في صفحة استكشف يفتح لك عمل عشوائي", "A button on Discover that opens a random title"),
     // updates
