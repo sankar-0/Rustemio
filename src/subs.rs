@@ -1,12 +1,12 @@
 //! Subtitles drawn by us: the look, the parsed lines, and syncing by picking the line just heard.
-use crate::{app::*, env::HTTP, gfx::*, icons, player::*};
+use crate::{app::*, env::{DATA, HTTP}, gfx::*, icons, player::*};
 use serde::{Deserialize, Serialize};
 use std::{rc::Rc, time::Duration};
 
 #[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(default)]
 pub struct SubStyle {
-    /// 0 regular letters, 1 stretched, 2 stretched and bold.
+    /// 0 regular letters, 1 stretched, 2 stretched and bold, 3 the user's own font.
     pub face: u8,
     pub size: f32,
     /// Distance from the bottom, as a share of the height.
@@ -155,6 +155,24 @@ pub fn spoken(s: &str) -> String {
     s.lines().map(line).filter(|l| l.chars().any(|c| c.is_alphanumeric())).collect::<Vec<_>>().join("\n")
 }
 
+fn ask_file(owner: isize) -> Option<std::path::PathBuf> {
+    use windows::{core::w, Win32::{Foundation::HWND, System::Com::*, UI::Shell::{Common::COMDLG_FILTERSPEC, FileOpenDialog, IFileOpenDialog, SIGDN_FILESYSPATH}}};
+    unsafe {
+        CoInitializeEx(None, COINIT_APARTMENTTHREADED).ok().ok()?;
+        let path = (|| {
+            let d: IFileOpenDialog = CoCreateInstance(&FileOpenDialog, None, CLSCTX_INPROC_SERVER)?;
+            d.SetFileTypes(&[COMDLG_FILTERSPEC { pszName: w!("Font (ttf, otf)"), pszSpec: w!("*.ttf;*.otf;*.ttc") }])?;
+            d.Show(Some(HWND(owner as _)))?;
+            let p = d.GetResult()?.GetDisplayName(SIGDN_FILESYSPATH)?;
+            let s = p.to_string().unwrap_or_default();
+            CoTaskMemFree(Some(p.0 as _));
+            windows::core::Result::Ok(std::path::PathBuf::from(s))
+        })().ok();
+        CoUninitialize();
+        path
+    }
+}
+
 impl App {
     /// Draws `text` with the user's look at the bottom of `a`; `lift` keeps it clear of the controls.
     pub fn draw_cue(&mut self, text: &str, a: R, lift: f32) {
@@ -163,6 +181,7 @@ impl App {
         let size = a.h * 0.054 * s.size;
         let mut st = t(size, if s.face == 2 { W::Black } else { W::Medium }, raw(s.color)).center().lines(6).verbatim().thmanyah();
         st.wide = s.face > 0;
+        if s.face == 3 && self.g.own_name().is_some() { st = st.mine(); }
         let w = a.w * 0.88;
         let (tw, th) = self.g.measure(text, w, st);
         let y = (a.bottom() - a.h * s.pos - th).min(a.bottom() - lift - th).max(a.y + 6.);
@@ -182,6 +201,44 @@ impl App {
             for i in 0..16 { let q = i as f32 / 16. * std::f32::consts::TAU; self.g.text(text, at(q.cos() * e, q.sin() * e), T { c: raw(s.edge_color), ..st }); }
         }
         self.g.text(text, at(0., 0.), st);
+    }
+
+    // ---------------------------------------------------------------- the user's own font
+
+    /// Asks for a font file. The window for it runs on its own thread, so a film goes on meanwhile.
+    pub fn pick_font(&mut self) {
+        let (tx, owner) = (self.tx.clone(), self.hwnd.0 as isize);
+        std::thread::spawn(move || {
+            let Some(p) = ask_file(owner) else { return };
+            let ok = std::fs::metadata(&p).is_ok_and(|m| m.len() < 80 << 20);
+            let data = if ok { std::fs::read(&p).unwrap_or_default() } else { vec![] };
+            let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+            let _ = tx.send(Box::new(move |a: &mut App| a.take_font(&data, &ext)) as Job);
+            crate::env::wake();
+        });
+    }
+    /// Keeps a copy, so the font stays when the original is moved or deleted.
+    pub fn take_font(&mut self, data: &[u8], ext: &str) {
+        let name = format!("subtitles.{}", if ext == "otf" || ext == "ttc" { ext } else { "ttf" });
+        if data.is_empty() || !self.g.own_font(Some(data)) { return self.say("الملف هذا ما هو خط صالح") }
+        let dir = DATA.join("fonts");
+        let _ = std::fs::create_dir_all(&dir);
+        if self.cfg.sub_font != name && !self.cfg.sub_font.is_empty() { let _ = std::fs::remove_file(dir.join(&self.cfg.sub_font)); }
+        if std::fs::write(dir.join(&name), data).is_err() { self.say("ما قدرنا نحفظ الخط"); }
+        self.cfg.sub_font = name;
+        self.cfg.sub.face = 3;
+        self.save_cfg();
+    }
+    pub fn load_font(&mut self) {
+        if self.cfg.sub_font.is_empty() { return }
+        if let Ok(d) = std::fs::read(DATA.join("fonts").join(&self.cfg.sub_font)) { self.g.own_font(Some(&d)); }
+    }
+    fn drop_font(&mut self) {
+        self.g.own_font(None);
+        let _ = std::fs::remove_file(DATA.join("fonts").join(&self.cfg.sub_font));
+        self.cfg.sub_font.clear();
+        if self.cfg.sub.face == 3 { self.cfg.sub.face = SubStyle::default().face; }
+        self.save_cfg();
     }
 
     // ---------------------------------------------------------------- look
@@ -228,6 +285,22 @@ impl App {
             self.hit(q, move |a| { a.cfg.sub.face = i as u8; a.save_cfg(); });
             px -= pw + 8.;
         }
+        let a = row(44.);
+        self.g.text("خطك الخاص", r(a.right() - 120., a.y, 120., a.h), t(16., W::Bold, HI).mid());
+        let mut px = a.right() - 130.;
+        if let Some(n) = self.g.own_name() {
+            let on = s.face == 3;
+            let st = t(17., W::Medium, if on { ONA } else { HI }).center().mid().verbatim().mine();
+            let pw = (self.g.measure(&n, 400., st).0 + 34.).min(px - a.x - 96.);
+            let q = r(px - pw, a.y + 3., pw, 38.);
+            let h = self.hov(q);
+            self.g.fill(q, 19., if on { ACC } else { C(0xffffff, if h { 0.16 } else { 0.08 }) });
+            self.g.text(&n, r(q.x + 10., q.y, q.w - 20., q.h), st);
+            self.hit(q, |a| { a.cfg.sub.face = 3; a.save_cfg(); });
+            px -= pw + 8.;
+            self.button(r(px - 38., a.y + 3., 38., 38.), icons::PLUS, "", false, |a| a.pick_font());
+            self.button(r(px - 84., a.y + 3., 38., 38.), icons::TRASH, "", false, |a| a.drop_font());
+        } else { self.button(r(px - 150., a.y + 3., 150., 38.), icons::PLUS, "اختر ملف خط", false, |a| a.pick_font()); }
         let a = row(38.); self.style_slider(a, "الحجم", format!("{:.0}%", s.size * 100.), (s.size - 0.5) / 1.7, |a, f| a.cfg.sub.size = 0.5 + f * 1.7);
         let a = row(38.); self.style_slider(a, "الارتفاع", format!("{:.0}%", s.pos * 100.), s.pos / 0.88, |a, f| a.cfg.sub.pos = f * 0.88);
         let a = row(38.); self.swatches(a, "لون الخط", s.color, |a, c| a.cfg.sub.color = c);

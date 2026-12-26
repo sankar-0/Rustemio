@@ -16,7 +16,7 @@ impl App {
         self.focus = Some(Field::Email);
     }
     /// For accounts made with Google, Apple or Facebook, and for whoever would rather not type a password here.
-    fn account_web(&mut self) {
+    pub fn account_web(&mut self) {
         self.login.web = true;
         self.focus = None;
         self.core.send_to(CoreField::AuthLink, Action::Load(ActionLoad::Link));
@@ -61,7 +61,7 @@ impl App {
             self.core.send_to(CoreField::Board, Action::CatalogsWithExtra(LoadRange(have..(near + 2).min(all))));
         }
     }
-    pub fn row_h(&self) -> f32 { 104. + self.poster_h() }
+    pub fn row_h(&self) -> f32 { self.poster_h() + if self.cfg.look.air == 2 { 132. } else { 104. } }
     fn hero_view(&mut self, a: R, off: f32) {
         if a.bottom() < 0. { return }
         let pick: Vec<Rc<Card>> = (0..4).flat_map(|i| self.rows.iter().take(2).filter_map(move |r| r.cards.get(i).cloned())).filter(|c| c.bg.is_some()).collect();
@@ -76,33 +76,41 @@ impl App {
         if let Some((b, f)) = c.bg.as_ref().and_then(|u| self.img.get(u, px)) { self.g.image(&b, a, if framed { 26. } else { 0. }, f.min(k), true); if f < 1. { self.animating = true; } }
         self.g.grad(a, C(BG.0, 0.25), C(BG.0, 0.), false);
         self.g.grad(r(a.x, a.y + a.h * 0.35, a.w, a.h * 0.65 + 1.), C(BG.0, 0.), BG, false);
-        self.g.grad(r(a.x + a.w * 0.4, a.y, a.w * 0.6 + 1., a.h), C(BG.0, 0.), C(BG.0, 0.85), true);
+        let mid = self.cfg.look.mid;
+        // Words in the middle sit on the busiest part of the picture.
+        if mid { self.g.grad(r(a.x, a.y + a.h * 0.1, a.w, a.h * 0.55), C(BG.0, 0.), C(BG.0, 0.45), false); self.g.fill(r(a.x, a.y + a.h * 0.65, a.w, a.h * 0.35 + 1.), 0., C(BG.0, 0.45)); }
+        if !mid { self.g.grad(r(a.x + a.w * 0.4, a.y, a.w * 0.6 + 1., a.h), C(BG.0, 0.), C(BG.0, 0.85), true); }
         // The words move with the rows, not with the slower picture, and fade on the way: the two never meet.
         let seen = (1. - off / 300.).clamp(0., 1.);
         if seen < 0.02 { return }
         self.g.fade(seen);
-        let right = a.right().min(self.g.w - self.nav()) - 44.;
-        let tw = 520f32.min(right - 40.);
+        let mut right = a.right().min(self.g.w - self.nav()) - 44.;
+        let tw = if mid { 640f32 } else { 520. }.min(right - 40.);
+        let cx = (a.x + right + 44.) / 2.;
+        if mid { right = cx + tw / 2.; }
         let x = right - tw;
+        let al = |s: T| if mid { s.center() } else { s };
         let mut y = a.bottom() - if framed { 280. } else { 330. + off * 0.4 };
         let name = info.as_ref().map(|i| i.name.clone()).filter(|n| !n.is_empty()).unwrap_or(c.name.clone());
         let desc = info.as_ref().map(|i| i.desc.clone()).filter(|n| !n.is_empty()).unwrap_or(c.desc.clone());
         let logo = self.logo_of(&c.ty, &c.id, None);
-        if self.title_art(&c.id, logo, r(right - 420., y - 74., 420., 146.), k) { y += 84.; }
-        else { y += self.g.text(&name, r(x - 200., y, tw + 200., 80.), t(52., W::Black, HI.a(k))) + 4.; }
+        if self.title_art_at(&c.id, logo, r(if mid { cx - 210. } else { right - 420. }, y - 74., 420., 146.), k, false, mid).is_some() { y += 84.; }
+        else { y += self.g.text(&name, if mid { r(x, y, tw, 80.) } else { r(x - 200., y, tw + 200., 80.) }, al(t(52., W::Black, HI.a(k)))) + 4.; }
         let mut meta = vec![ty_ar(&c.ty).to_string()];
         if !c.info.is_empty() { meta.push(c.info.clone()); }
         if !c.rating.is_empty() { meta.push(format!("★ {}", c.rating)); }
         if let Some(i) = &info { meta.extend(i.genres.iter().take(2).cloned()); }
-        self.g.text(&meta.join("  ·  "), r(x, y, tw, 26.), t(15., W::Bold, MUTED.a(k)));
+        self.g.text(&meta.join("  ·  "), r(x, y, tw, 26.), al(t(15., W::Bold, MUTED.a(k))));
         y += 32.;
-        self.g.text(&desc, r(x, y, tw, 90.), t(16., W::Medium, C(0xd0d0d6, k)).body().lines(3));
+        self.g.text(&desc, r(x, y, tw, 90.), al(t(16., W::Medium, C(0xd0d0d6, k)).body().lines(3)));
         y += 92.;
         let (c1, c2) = (c.clone(), c.clone());
+        if mid { right = cx + 155.; }
         self.button(r(right - 150., y, 150., 50.), icons::PLAY, "شاهد", true, move |a| a.open(&c1.ty, &c1.id, None, true));
         self.button(r(right - 310., y, 150., 50.), "", "التفاصيل", false, move |a| a.open(&c2.ty, &c2.id, None, false));
         for i in 0..pick.len() {
-            let d = r(a.x + 30. + (pick.len() - 1 - i) as f32 * 30., y + 22., 24., 5.);
+            let j = (pick.len() - 1 - i) as f32 * 30.;
+            let d = if mid { r(cx - pick.len() as f32 * 15. + 3. + j, y + 60., 24., 5.) } else { r(a.x + 30. + j, y + 22., 24., 5.) };
             self.g.fill(d, 2.5, C(0xffffff, if i == n { 1. } else { 0.25 }));
             self.hit(d.grow(8.), move |a| { a.hero = i; a.hero_at = std::time::Instant::now(); });
         }
@@ -124,14 +132,20 @@ impl App {
         let ph = self.poster_h();
         let area = r(l, y + 38., w - l, ph + 66.);
         let widths: Vec<f32> = row.cards.iter().map(|c| ph * self.shape(c.aspect)).collect();
-        let len: f32 = widths.iter().map(|x| x + 18.).sum::<f32>() + 62.;
+        let gap = self.gap();
+        // The first ten of the first row carry their place in large numbers.
+        let ranked = self.cfg.look.rank && self.page == Page::Home && self.rows.first().is_some_and(|f| f.key == row.key);
+        let num = |i: usize| if ranked && i < 10 { ph * if i == 9 { 0.62 } else { 0.36 } } else { 0. };
+        let len: f32 = widths.iter().enumerate().map(|(i, x)| x + gap + num(i)).sum::<f32>() + 80. - gap;
         let k = format!("row{}", row.key);
         let off = self.scroll(&k, area, len, true);
         self.clip(area);
         let mut x = w - 40. + off;
-        for (c, cw) in row.cards.iter().zip(&widths) {
-            x -= cw;
-            if x < w && x + cw > l {
+        for (i, (c, cw)) in row.cards.iter().zip(&widths).enumerate() {
+            let n = num(i);
+            x -= cw + n;
+            if x < w && x + cw + n > l {
+                if n > 0. { self.g.text(&(i + 1).to_string(), r(x + cw - ph * 0.06, y + 48. + ph * 0.2, n + ph * 0.1, ph * 1.2), t(ph * 0.72, W::Black, C(0xffffff, 0.3)).center().verbatim()); }
                 let a = r(x, y + 48., *cw, ph);
                 self.card(c, a);
                 // Continue watching resumes right away.
@@ -141,7 +155,7 @@ impl App {
                     let c = c.clone(); self.hit(a, move |a| a.open(&c.ty, &c.id, c.video.clone(), true));
                 }
             }
-            x -= 18.;
+            x -= gap;
         }
         if row.cards.is_empty() && row.loading { for i in 0..12 { self.g.fill({ let cw = ph * self.shape(0.675); r(w - 40. - cw - i as f32 * (cw + 18.), y + 48., cw, ph) }, 10., C(0x131315, 1.)); } }
         self.unclip();
@@ -151,7 +165,7 @@ impl App {
     pub fn grid(&mut self, name: &str, cards: &[Rc<Card>], area: R) -> bool {
         let aspect = self.shape(cards.first().map(|c| c.aspect).unwrap_or(0.675));
         let min = if aspect > 1. { 240. } else { 156. } * self.cfg.poster as f32 / 100.;
-        let gap = 20.;
+        let gap = self.gap() + 2.;
         let cols = ((area.w - 80. + gap) / (min + gap)).floor().max(1.);
         let cw = (area.w - 80. - gap * (cols - 1.)) / cols;
         let ch = cw / aspect;
@@ -431,7 +445,7 @@ impl App {
         }
         let area = r(p.x + 10., p.y + 60., p.w - 20., p.h - 70.);
         let st = t(13.5, W::Medium, MUTED).body().left().lines(4);
-        let hs: Vec<f32> = srcs.iter().map(|s| 48. + self.g.measure(&s.desc, area.w - 76., st).1).collect();
+        let hs: Vec<f32> = srcs.iter().map(|s| if self.cfg.src_tidy { crate::about::ROW } else { 48. + self.g.measure(&s.desc, area.w - 76., st).1 }).collect();
         let off = self.scroll("src", area, hs.iter().map(|h| h + 8.).sum::<f32>(), false);
         self.clip(area);
         let mut y = area.y - off;
@@ -442,15 +456,18 @@ impl App {
             let now = self.pl.as_ref().is_some_and(|p| p.plays(s));
             let hv = self.hov(a);
             self.g.fill(a, 12., C(0xffffff, if hv || now { 0.13 } else { 0.05 }));
-            self.g.text(&s.title, r(a.x + 16., a.y + 8., a.w - 150., 24.), t(15., W::Bold, HI).left().body());
+            let tidy = self.cfg.src_tidy;
+            if tidy { self.about_row(s, a, hv); } else { self.g.text(&s.title, r(a.x + 16., a.y + 8., a.w - 150., 24.), t(15., W::Bold, HI).left().body()); }
             let ready = !now && !playing && self.race_ready(s);
             if now || ready || (i == 0 && s.playable && !playing) {
-                let b = r(a.right() - 92., a.y + 10., 80., 24.);
+                let b = r(if tidy { a.x + 12. } else { a.right() - 92. }, a.y + 10., 80., 24.);
                 self.g.fill(b, 12., ACC);
                 self.g.text(if now { "يعمل الآن" } else if ready { "جاهز" } else if only == 0 && s.res == self.cfg.quality { "الأنسب" } else { "الأسرع" }, b, t(12.5, W::Black, ONA).center().mid());
-            } else { self.g.text(&s.addon, r(a.right() - 142., a.y + 8., 128., 24.), t(12.5, W::Medium, DIM).body()); }
-            self.g.text(&s.desc, r(a.x + 16., a.y + 34., a.w - 76., a.h - 40.), st);
-            self.g.icon(icons::PLAY, a.right() - 30., a.bottom() - 24., 20., C(0xffffff, if hv { 1. } else { 0.4 }), true);
+            } else if !tidy { self.g.text(&s.addon, r(a.right() - 142., a.y + 8., 128., 24.), t(12.5, W::Medium, DIM).body()); }
+            if !tidy {
+                self.g.text(&s.desc, r(a.x + 16., a.y + 34., a.w - 76., a.h - 40.), st);
+                self.g.icon(icons::PLAY, a.right() - 30., a.bottom() - 24., 20., C(0xffffff, if hv { 1. } else { 0.4 }), true);
+            }
             if hv && !playing { self.race_hover(s); }
             let s = s.clone();
             self.hit(a, move |a| if a.pl.is_some() { a.change_src(s.clone()) } else { a.play_src(s.clone()) });
@@ -698,7 +715,7 @@ impl App {
     /// Every option back to its first value; language, key, library and addons stay.
     fn reset(&mut self) {
         self.sure = false;
-        self.cfg = Cfg { lang: self.cfg.lang.clone(), arabic: self.cfg.arabic, tmdb_key: self.cfg.tmdb_key.clone(), torrents: self.cfg.torrents, ..Default::default() };
+        self.cfg = Cfg { lang: self.cfg.lang.clone(), arabic: self.cfg.arabic, tmdb_key: self.cfg.tmdb_key.clone(), ai_key: self.cfg.ai_key.clone(), torrents: self.cfg.torrents, sub_font: self.cfg.sub_font.clone(), ..Default::default() };
         self.server.cache_gb = self.cfg.cache_gb;
         self.server.stop();
         self.settings(|s| *s = Settings { streaming_server_url: s.streaming_server_url.clone(), interface_language: s.interface_language.clone(), ..first_settings() });
@@ -741,6 +758,7 @@ impl App {
                 self.on_off(&mut y, "الرجوع لنفس المصدر", "إذا شاهدت العمل من قبل، يكمل من نفس المصدر بدون ما يسألك", c.same_src, |a, v| { a.cfg.same_src = v; a.save_cfg(); });
                 self.opt(&mut y, "متى تطلع مصادر الفيلم", "", c.src_first, vec![("بعد زر شاهد", false), ("مع فتح الصفحة", true)], |a, v| { a.cfg.src_first = v; a.save_cfg(); });
                 self.opt(&mut y, "تجهيز الحلقة مسبقًا", "تنفتح في الخلفية قبل ما تضغط، فتبدأ فورًا. يستهلك بيانات أكثر", c.preload, vec![("مع فتح الصفحة", 2), ("مع المرور عليها", 1), ("إيقاف", 0)], |a, v| { a.cfg.preload = v; a.save_cfg(); });
+                self.on_off(&mut y, "محرك التشغيل جاهز دائمًا", "يشتغل مع فتح التطبيق ويبدأ بأعمال «أكمل المشاهدة» قبل ما تضغط. يستهلك ذاكرة وبيانات أكثر", c.quick, |a, v| { a.cfg.quick = v; a.save_cfg(); });
                 self.opt(&mut y, "اختيار المصدر", "الأسرع يبدأ بأول مصدر مناسب، والأفضل ينتظر باقي الإضافات", c.pick, vec![("الأسرع", 150), ("متوازن", 400), ("الأفضل", 2500)], |a, v| { a.cfg.pick = v; a.save_cfg(); });
                 self.opt(&mut y, "التخزين أثناء التشغيل", "الأكبر يتحمل النت المتقطع ويستهلك ذاكرة أكثر", c.buffer, vec![("40 م.ب", 40), ("80 م.ب", 80), ("250 م.ب", 250)], |a, v| { a.cfg.buffer = v; a.save_cfg(); });
                 self.opt(&mut y, "الجودة المفضلة", "زر شاهد يبدأ بهذي الجودة، وينزل لغيرها إذا ما توفرت أو ما اشتغلت", c.quality, vec![("720p", 720), ("1080p", 1080), ("4K", 2160)], |a, v| { a.cfg.quality = v; a.save_cfg(); });
@@ -767,7 +785,17 @@ impl App {
                 self.opt(&mut y, "لغة الترجمة", "", s.subtitles_language.clone(), vec![("العربية", l("ara")), ("الإنجليزية", l("eng")), ("بدون", None)], |a, v| a.settings(|s| s.subtitles_language = v));
                 self.opt(&mut y, "اللغة الاحتياطية", "إذا ما توفرت لغتك", s.secondary_subtitles_language.clone(), vec![("الإنجليزية", l("eng")), ("العربية", l("ara")), ("بدون", None)], |a, v| a.settings(|s| s.secondary_subtitles_language = v));
                 self.sub_places_list(&mut y);
-                self.opt(&mut y, "ترجمة المدمجة للعربي بالذكاء الاصطناعي", "إذا الملف فيه ترجمة إنجليزية مدمجة تتحول عربي بنفس توقيتها. النص يترجم عن طريق ترجمة قوقل", c.ai_sub, vec![("تلقائي", 2), ("من القائمة", 1), ("إيقاف", 0)], |a, v| { a.cfg.ai_sub = v; a.save_cfg(); });
+                self.opt(&mut y, "ترجمة المدمجة للعربي بالذكاء الاصطناعي", "إذا الملف فيه ترجمة إنجليزية مدمجة تتحول عربي بنفس توقيتها. النص يترجم عن طريق ترجمة قوقل", c.ai_sub, vec![("حسب الترتيب", 2), ("من القائمة", 1), ("إيقاف", 0)], |a, v| { a.cfg.ai_sub = v; a.save_cfg(); });
+                if c.ai_sub > 0 {
+                    let b = r(30., y, w - 260., 122.);
+                    self.g.fill(b, 14., C(0xffffff, 0.045));
+                    self.g.text("ترجمة تفهم سياق الحوار", r(b.x + 18., b.y + 8., b.w - 36., 26.), t(17., W::Bold, HI));
+                    self.g.text("تحتاج مفتاح Gemini مجاني من قوقل. بدونه تبقى الترجمة حرفية. نص الترجمة يُرسل لقوقل، وفي الخطة المجانية ممكن تستخدمه لتحسين خدماتها", r(b.x + 18., b.y + 34., b.w - 36., 22.), t(13., W::Medium, DIM).body());
+                    self.field(Field::AiKey, r(b.x + 280., b.y + 66., b.w - 298., 44.), "الصق المفتاح هنا", icons::LINK);
+                    self.button(r(b.x + 172., b.y + 66., 98., 44.), "", "حفظ", true, |a| a.save_ai_key());
+                    self.button(r(b.x + 14., b.y + 66., 150., 44.), "", "خذ مفتاح مجاني", false, |_| crate::open_url("https://aistudio.google.com/apikey"));
+                    y += 130.;
+                }
                 self.on_off(&mut y, "إخفاء وصف الأصوات", "يشيل مثل [موسيقى] و(يضحك) من الترجمة", c.no_sdh, |a, v| { a.cfg.no_sdh = v; a.save_cfg(); });
                 self.on_off(&mut y, "تنسيق الترجمة الأصلي", "يحافظ على ألوان وخطوط ترجمات ASS", s.ass_subtitles_styling, |a, v| { a.settings(|s| s.ass_subtitles_styling = v); a.mpv = None; });
                 // Live sample over a picture-like backdrop.
@@ -798,6 +826,11 @@ impl App {
                 self.opt(&mut y, "شكل البطاقات", "", k.wide, vec![("بوستر طولي", false), ("صورة عريضة", true)], |a, v| { a.cfg.look.wide = v; a.save_cfg(); });
                 self.opt(&mut y, "الحواف", "", k.corners, vec![("حادة", 0), ("ناعمة", 1), ("دائرية", 2), ("دائرية أكثر", 3)], |a, v| { a.cfg.look.corners = v; a.save_cfg(); });
                 self.opt(&mut y, "قائمة الحلقات", "", k.strip, vec![("جانبية", false), ("شريط تحت", true)], |a, v| { a.cfg.look.strip = v; a.save_cfg(); });
+                self.opt(&mut y, "كلام العرض الكبير", "", k.mid, vec![("على الجنب", false), ("في النص", true)], |a, v| { a.cfg.look.mid = v; a.save_cfg(); });
+                self.opt(&mut y, "المسافة بين البطاقات", "", k.air, vec![("متقاربة", 1), ("متوسطة", 0), ("واسعة", 2)], |a, v| { a.cfg.look.air = v; a.save_cfg(); });
+                self.opt(&mut y, "أزرار المشغل", "", k.float, vec![("على عرض الشاشة", false), ("لوحة عائمة", true)], |a, v| { a.cfg.look.float = v; a.save_cfg(); });
+                self.on_off(&mut y, "أرقام العشرة الأوائل", "أول صف في الرئيسية يطلع بأرقام كبيرة", k.rank, |a, v| { a.cfg.look.rank = v; a.save_cfg(); });
+                self.on_off(&mut y, "إضاءة خلف الصفحات", "ضوء خفيف من فوق بلون التمييز", k.glow, |a, v| { a.cfg.look.glow = v; a.save_cfg(); });
             }
             4 => {
                 self.themes(&mut y);
@@ -824,8 +857,7 @@ impl App {
                 self.action(&mut y, "مجلد البيانات", "إعداداتك ومكتبتك والملفات المؤقتة", "", "افتح", |_| crate::open_folder(&crate::env::DATA));
             }
             9 => {
-                self.on_off(&mut y, "مؤقت النوم", "زر في المشغل يوقف المشاهدة بعد مدة أو مع نهاية الحلقة", c.sleep_btn, |a, v| { a.cfg.sleep_btn = v; if !v { a.sleep = None; } a.save_cfg(); });
-                self.on_off(&mut y, "المشغل المصغّر", "زر في المشغل يخلي الفيديو نافذة صغيرة فوق باقي البرامج", c.mini_btn, |a, v| { a.cfg.mini_btn = v; a.save_cfg(); });
+                self.on_off(&mut y, "ترتيب معلومات المصادر", "الجودة والمشاركين والحجم والصوت واللغات بأيقونات، بدل نص الإضافة", c.src_tidy, |a, v| { a.cfg.src_tidy = v; a.save_cfg(); });
                 self.on_off(&mut y, "فاجئني", "زر في صفحة استكشف يفتح لك عمل عشوائي", c.lucky, |a, v| { a.cfg.lucky = v; a.save_cfg(); });
                 self.on_off(&mut y, "المنصات", "صف نتفليكس وديزني وغيرها في الرئيسية", c.services, |a, v| { a.cfg.services = v; a.save_cfg(); });
                 self.on_off(&mut y, "سلاسل الأفلام", "صف في الرئيسية يجمع أفلام كل سلسلة في صفحة", c.sets, |a, v| { a.cfg.sets = v; a.save_cfg(); });
@@ -851,7 +883,7 @@ impl App {
             10 => self.updates_tab(&mut y),
             8 => {
                 let left = crate::lang::pick("→  ←", "←  →");
-                let play: [(&str, &str); 14] = [("P", "المشغل المصغّر"), ("T", "مؤقت النوم"), ("مسافة", "إيقاف مؤقت وتشغيل"), (left, "تقديم وترجيع"), ("Shift + → ←", "تقديم وترجيع قصير"), ("↑  ↓", "رفع وخفض الصوت"), ("M", "كتم الصوت"), ("S", "قائمة الترجمة"), ("E", "قائمة الحلقات"), ("G", "مزامنة الترجمة"), ("A", "قائمة الصوت"), ("[  ]", "تبطيء وتسريع"), ("Enter", "تخطي المقدمة أو الحلقة التالية"), ("Esc", "خروج من المشغل")];
+                let play: [(&str, &str); 12] = [("مسافة", "إيقاف مؤقت وتشغيل"), (left, "تقديم وترجيع"), ("Shift + → ←", "تقديم وترجيع قصير"), ("↑  ↓", "رفع وخفض الصوت"), ("M", "كتم الصوت"), ("S", "قائمة الترجمة"), ("E", "قائمة الحلقات"), ("G", "مزامنة الترجمة"), ("A", "قائمة الصوت"), ("[  ]", "تبطيء وتسريع"), ("Enter", "تخطي المقدمة أو الحلقة التالية"), ("Esc", "خروج من المشغل")];
                 let page: [(&str, &str); 4] = [("F11", "ملء الشاشة أو الخروج منه"), ("Ctrl + F", "بحث"), ("Ctrl + 1…6", "التنقل بين الصفحات"), ("Shift + ↕", "تمرير الصفوف بالعرض")];
                 self.keys(&mut y, "في المشغل", &play);
                 self.keys(&mut y, "في الصفحات", &page);
@@ -922,8 +954,9 @@ impl App {
                         self.g.text(&c.code, r(i.x, b.y + 120., i.w, 90.), t(54., W::Black, HI).center());
                         self.g.text("ننتظر موافقتك", r(i.x, b.y + 212., i.w, 26.), t(14., W::Bold, DIM).center());
                         self.button(btn, "", "افتح الصفحة", true, move |_| crate::open_url(&c.link));
+                        self.button(r(b.right() - 62., b.y + 20., 42., 42.), icons::REFRESH, "", false, |a| a.account_web());
                     }
-                    Some(Loadable::Err(_)) => { self.g.text("تعذّر الاتصال بستريميو", r(i.x, b.y + 140., i.w, 40.), t(18., W::Bold, MUTED).center()); self.button(btn, "", "حاول مرة ثانية", true, |a| a.account()); }
+                    Some(Loadable::Err(_)) => { self.g.text("تعذّر الاتصال بستريميو", r(i.x, b.y + 140., i.w, 40.), t(18., W::Bold, MUTED).center()); self.button(btn, "", "حاول مرة ثانية", true, |a| a.account_web()); }
                     _ => { self.g.spinner(w / 2., h / 2., 20., self.t0.elapsed().as_secs_f32()); self.animating = true; }
                 }
             }

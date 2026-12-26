@@ -15,16 +15,29 @@ pub struct Look {
     pub corners: u8,
     /// Episodes in a strip along the bottom instead of a side list.
     pub strip: bool,
+    /// Words of the big picture in the middle instead of the side.
+    pub mid: bool,
+    /// The first row counts down with large numbers.
+    pub rank: bool,
+    /// Room around cards: 0 normal, 1 close together, 2 airy.
+    pub air: u8,
+    /// A soft light in the accent colour from the top of the page.
+    pub glow: bool,
+    /// Player controls in a floating panel.
+    pub float: bool,
 }
 impl Default for Look { fn default() -> Self { DESIGNS[0].1 } }
-const fn look(nav: u8, hero: u8, wide: bool, corners: u8, strip: bool) -> Look { Look { nav, hero, wide, corners, strip } }
-pub const DESIGNS: [(&str, Look); 6] = [
+const fn look(nav: u8, hero: u8, wide: bool, corners: u8, strip: bool) -> Look { Look { nav, hero, wide, corners, strip, mid: false, rank: false, air: 0, glow: false, float: false } }
+pub const DESIGNS: [(&str, Look); 9] = [
     ("كلاسيكي", look(0, 0, false, 2, false)),
     ("سينما", look(2, 1, true, 1, true)),
     ("عائم", look(3, 2, false, 3, false)),
     ("بسيط", look(1, 3, false, 0, false)),
     ("مجلة", look(2, 2, false, 0, true)),
     ("لوحة", look(1, 0, true, 1, false)),
+    ("مسرح", Look { mid: true, glow: true, float: true, ..look(2, 1, false, 2, true) }),
+    ("العشرة الأوائل", Look { rank: true, air: 1, ..look(1, 0, false, 1, false) }),
+    ("معرض", Look { mid: true, air: 2, glow: true, float: true, ..look(3, 2, false, 3, true) }),
 ];
 
 impl App {
@@ -35,6 +48,12 @@ impl App {
     pub fn poster_h(&self) -> f32 { (if self.cfg.look.wide { 158. } else { 222. }) * self.cfg.poster as f32 / 100. }
     /// Shape of a card in rows and grids.
     pub fn shape(&self, aspect: f32) -> f32 { if self.cfg.look.wide && aspect < 1. { 16. / 9. } else { aspect } }
+    /// Space between two cards.
+    pub fn gap(&self) -> f32 { [18., 9., 30.][self.cfg.look.air.min(2) as usize] }
+    /// Light from the top, under everything else on the page.
+    pub fn glow(&self) {
+        if self.cfg.look.glow { self.g.grad(r(0., 0., self.g.w, self.g.h * 0.7), ACC.a(0.13), ACC.a(0.), false); }
+    }
     pub fn apply_corners(&self) { set_corners([0.28, 0.62, 1., 1.6][self.cfg.look.corners.min(3) as usize]) }
 
     pub fn nav_bar(&mut self) {
@@ -117,6 +136,7 @@ impl App {
     fn sketch(&self, a: R, l: Look) {
         let (g, d, m) = (&self.g, C(0xffffff, 0.22), C(0xffffff, 0.42));
         g.fill(a, 12., C(0x050506, 1.));
+        if l.glow { g.grad(r(a.x + 4., a.y + 2., a.w - 8., a.h * 0.7), ACC.a(0.2), ACC.a(0.), false); }
         let (mut right, mut y) = (a.right() - 8., a.y + 8.);
         match l.nav {
             0 | 1 => { let nw = if l.nav == 0 { 16. } else { 9. }; g.fill(r(right - nw, a.y + 8., nw, a.h - 16.), 3., d); right -= nw + 6.; }
@@ -130,16 +150,30 @@ impl App {
         if hh > 0. {
             let q = if l.hero == 2 { r(left + 5., y + 2., w - 10., hh - 4.) } else { r(left, y, w, hh) };
             g.fill(q, rad, d);
-            g.fill(r(q.right() - 46., q.bottom() - 18., 40., 5.), 2., m);
-            g.fill(r(q.right() - 26., q.bottom() - 10., 20., 6.), rad.min(3.), ACC);
+            let c = q.x + q.w / 2.;
+            g.fill(r(if l.mid { c - 20. } else { q.right() - 46. }, q.bottom() - 18., 40., 5.), 2., m);
+            g.fill(r(if l.mid { c - 10. } else { q.right() - 26. }, q.bottom() - 10., 20., 6.), rad.min(3.), ACC);
             y += hh + 6.;
         }
         let cw = if l.wide { 34. } else { 17. };
         let ch = if l.wide { 20. } else { 26. };
+        let gap = [5., 2.5, 9.][l.air.min(2) as usize];
+        let mut first = l.rank;
         while y + ch * 0.6 < a.bottom() - 6. {
             let mut x = right - cw;
-            while x >= left { g.fill(r(x, y, cw, ch.min(a.bottom() - 6. - y)), rad, m); x -= cw + 5.; }
-            y += ch + 6.;
+            let mut n = 1;
+            while x >= left {
+                if first {
+                    x -= 9.;
+                    if x < left || n > 9 { break }
+                    g.text(&n.to_string(), r(x + cw - 3., y + 2., 14., ch), t(17., W::Black, HI).center().verbatim());
+                    n += 1;
+                }
+                g.fill(r(x, y, cw, ch.min(a.bottom() - 6. - y)), rad, m);
+                x -= cw + gap;
+            }
+            first = false;
+            y += ch + gap + 1.;
         }
         if l.nav == 3 { g.fill(r(a.x + a.w / 2. - 36., a.bottom() - 17., 72., 11.), 5.5, C(0x17171a, 1.)); for i in 0..5 { g.circle(a.x + a.w / 2. - 24. + i as f32 * 12., a.bottom() - 11.5, 2.5, if i == 4 { ACC } else { HI }); } }
     }
@@ -158,7 +192,7 @@ impl App {
             self.g.text(name, r(a.x, a.bottom() + 6., a.w, 26.), t(15., W::Bold, if on || h { HI } else { MUTED }).center());
             self.hit(r(a.x, a.y, a.w, a.h + 34.), move |a| { a.cfg.look = l; a.save_cfg(); a.scrolls.retain(|k, _| k == "Settings"); });
         }
-        *y += 36. + 2. * (th + 46.) + 4.;
+        *y += 36. + DESIGNS.len().div_ceil(3) as f32 * (th + 46.) + 4.;
     }
 
     /// Episodes as large cards along the bottom of the details page.

@@ -1,7 +1,7 @@
 //! libmpv, loaded on demand.
 use crate::{env::wake, server::engine_file, subs::{Cue, tidy_cue}};
 use libloading::Library;
-use std::{ffi::{CStr, CString, c_char, c_int, c_void}, sync::{Arc, Mutex, mpsc}, time::Duration};
+use std::{ffi::{CStr, CString, c_char, c_int, c_void}, sync::{Arc, Mutex, mpsc}, time::{Duration, Instant}};
 
 #[repr(C)]
 struct RawEvent { id: c_int, error: c_int, userdata: u64, data: *mut c_void }
@@ -138,48 +138,57 @@ impl Mpv {
             let num = |k: &str| get(k).and_then(|s| s.parse::<f64>().ok());
             let shift = |d: f64| unsafe { let (k, v) = (CString::new("sub-delay").unwrap(), CString::new(format!("{d:.3}")).unwrap()); (api.set_prop)(h.0, k.as_ptr(), v.as_ptr()); };
             let step = || unsafe { let (a, b) = (CString::new("sub-step").unwrap(), CString::new("1").unwrap()); (api.now)(h.0, [a.as_ptr(), b.as_ptr(), std::ptr::null()].as_ptr()); };
-            // How far the lines are known, where this stretch began, and the last few of them.
-            let (mut far, mut low) = (f64::NAN, 0.);
-            let mut last: Vec<Cue> = vec![];
-            // Something new to read at this place; a line needs a moment to be decoded.
-            let mut tries = 0;
+            // The last line walked over, and how far the subtitle has been decoded without a gap. Only what lies between is certain:
+            // the engine keeps lines of places visited before, and a step would land on those and leave out what is not read yet.
+            let (mut base, mut reach) = (0., f64::NAN);
+            let mut known: Vec<Cue> = vec![];
+            let (mut seen, mut looked, mut rounds, mut back) = ((0., Instant::now()), Instant::now(), 0, f64::NAN);
             loop {
-                let mut nap = 4;
+                let mut nap = 3;
                 {
                     let on = on.lock().unwrap_or_else(|e| e.into_inner());
                     let gone = gone.lock().unwrap_or_else(|e| e.into_inner());
                     if !*on || *gone { break }
-                    match num("time-pos") {
-                        None => nap = 120,
+                    let t = num("time-pos").filter(|_| get("seeking").as_deref() != Some("yes"));
+                    match t {
+                        // While it is on its way, neither the place nor the amount of data can be trusted.
+                        // A subtitle left shifted would hold the picture back until all of that is read.
+                        None => { if !reach.is_nan() { shift(0.); } reach = f64::NAN; nap = 25 }
                         Some(t) => {
-                            // Moved elsewhere in the film.
-                            if far.is_nan() || t > far + 1.5 || t < low - 1. { far = (t - 7.).max(-1.); low = t; last.clear(); tries = 0; }
+                            let passed = seen.1.elapsed().as_secs_f64();
+                            if t < seen.0 - 0.3 || t > seen.0 + passed * 4. + 1. { reach = f64::NAN; }
+                            seen = (t, Instant::now());
+                            if reach.is_nan() { reach = (t - 10.).max(-1.); base = reach; rounds = 0; looked = Instant::now(); }
                             let end = (t + 120.).min(num("demuxer-cache-time").unwrap_or(t) - 1.);
-                            if far >= end { nap = 200 } else {
-                                shift(t - far);
-                                step();
-                                let at = num("time-pos").unwrap_or(t) - num("sub-delay").unwrap_or(t - far);
-                                let (from, to) = (num("sub-start"), num("sub-end"));
-                                let text = get("sub-text").map(|s| tidy_cue(&s)).unwrap_or_default();
-                                if at > far + 0.02 && !text.trim().is_empty() && let (Some(from), Some(to)) = (from, to) && from <= at + 0.3 && to >= at - 0.3 {
-                                    far = at;
-                                    tries = 0;
+                            shift(t - base);
+                            step();
+                            let now = num("time-pos").unwrap_or(-99.);
+                            let at = now - num("sub-delay").unwrap_or(0.);
+                            let (from, to) = (num("sub-start"), num("sub-end"));
+                            let text = get("sub-text").map(|s| tidy_cue(&s)).unwrap_or_default();
+                            if (now - t).abs() > 1. { reach = f64::NAN; }
+                            else if at > base + 0.02 && at <= reach + 0.05 {
+                                if let (Some(from), Some(to)) = (from, to) && !text.trim().is_empty() && from <= at + 0.3 && to >= at - 0.3 {
                                     // Lines that overlap come together; only the new one counts.
-                                    let mut s = text.as_str();
-                                    let mut from = from;
-                                    for c in last.iter().filter(|c| c.end > at - 0.1) { if let Some(r) = s.strip_prefix(c.text.as_str()) { s = r.trim_start_matches('\n'); from = at; } }
+                                    let (mut s, mut start) = (text.as_str(), from);
+                                    for c in known.iter().filter(|c| c.at < at + 0.1 && c.end > at - 0.1) { if let Some(r) = s.strip_prefix(c.text.as_str()) { s = r.trim_start_matches('\n'); start = at; } }
+                                    // Came in between two of them: the earlier one first.
+                                    if start < at - 0.1 && back != from { back = from; base = from - 0.1; continue }
                                     if !s.is_empty() {
-                                        let c = Cue { at: from, end: to.max(from + 0.3), text: s.to_string() };
-                                        last.push(c.clone());
-                                        if last.len() > 6 { last.remove(0); }
+                                        let c = Cue { at: start, end: to.max(start + 0.3), text: s.to_string() };
+                                        let i = known.partition_point(|x| x.at <= c.at);
+                                        known.insert(i, c.clone());
                                         send(c);
                                     }
-                                } else {
-                                    // Nothing decoded past this point yet: go on a little, then look again.
-                                    tries += 1;
-                                    nap = 15;
-                                    if tries > 3 { tries = 0; far = (far + 2.).min(end); }
                                 }
+                                base = at;
+                            } else if reach < end {
+                                reach = (reach + 10.).min(end);
+                                shift(t - reach);
+                                nap = 60;
+                            } else {
+                                // Now and then once more, for a line that was decoded late.
+                                if looked.elapsed().as_millis() >= if rounds < 4 { 400 } else { 4000 } { looked = Instant::now(); rounds += 1; base = t - 2.; } else { shift(0.); nap = 150; }
                             }
                         }
                     }
@@ -191,4 +200,47 @@ impl Mpv {
 }
 impl Drop for Mpv {
     fn drop(&mut self) { self.cmd(&["quit"]) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    /// Jumps about in a film whose lines are known, over a slow connection. RUSTEMIO_SUBTEST=<address>; made by hand, so not part of the usual run.
+    #[test]
+    #[ignore]
+    fn lines_after_jumps() {
+        let url = std::env::var("RUSTEMIO_SUBTEST").unwrap();
+        let o: Vec<(&str, String)> = [("vo", "null"), ("ao", "null"), ("cache", "yes"), ("sub-visibility", "no"), ("sid", "no"), ("demuxer-max-bytes", "80MiB")].map(|(a, b)| (a, b.to_string())).to_vec();
+        let m = Mpv::new(0, &o).unwrap();
+        m.cmd(&["loadfile", &url]);
+        std::thread::sleep(Duration::from_millis(2500));
+        m.set("sid", "1");
+        let got = Arc::new(Mutex::new(vec![]));
+        let (on, g) = (Arc::new(Mutex::new(true)), got.clone());
+        m.read_ahead(on.clone(), move |c| g.lock().unwrap().push(c));
+        let mut bad = 0;
+        let mut look = |what: &str, secs: u64| {
+            std::thread::sleep(Duration::from_secs(secs));
+            let (mut now, mut cache) = (-1., -1.);
+            for e in m.rx.try_iter() { if let Ev::Num(k, v) = e { match k.as_str() { "time-pos" => now = v, "demuxer-cache-time" => cache = v, _ => {} } } }
+            let have = got.lock().unwrap();
+            let due: Vec<(f64, usize)> = (0..50).map(|n| (n as f64 * 6. + 2.25, n)).filter(|x| x.0 > now - 1. && x.0 < (now + 20.).min(cache - 2.)).collect();
+            let miss: Vec<_> = due.iter().filter(|(at, n)| !have.iter().any(|c| (c.at - at).abs() < 0.06 && c.text.starts_with(&format!("#{n} ")))).collect();
+            let wrong: Vec<_> = have.iter().filter(|c| { let n: f64 = c.text[1..].split([' ', 'b']).next().unwrap().parse().unwrap(); let at = n * 6. + if c.text.contains("b Short") { 3.9 } else { 2.25 }; (c.at - at).abs() > 0.06 }).map(|c| (c.at, c.text.clone())).collect();
+            println!("{what}: at {now:.1}, in {cache:.1}, {} lines known, missing {miss:?}, wrong {wrong:?}", have.len());
+            // What the engine itself shows for this moment, with the shift taken away.
+            if !miss.is_empty() { let _w = on.lock().unwrap(); m.set("sub-delay", "0"); std::thread::sleep(Duration::from_millis(300)); let k = CString::new("sub-text").unwrap(); let p = unsafe { (m.api.get)(m.h.0, k.as_ptr()) }; println!("  the engine shows {:?}; from here on {:?}", if p.is_null() { String::new() } else { unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned() }, have.iter().filter(|c| c.at > now - 8. && c.at < now + 60.).map(|c| c.at).collect::<Vec<_>>()); }
+            bad += miss.len() + wrong.len();
+        };
+        look("start", 2);
+        for (what, to, how) in [("skip intro", "87", "absolute+exact"), ("far", "220", "absolute+keyframes"), ("back between", "150", "absolute+keyframes"), ("ten back", "-10", "relative"), ("near the start", "30", "absolute+keyframes"), ("ten on", "10", "relative"), ("over a gap", "180", "absolute+exact")] {
+            m.cmd(&["seek", to, how]);
+            look(what, 3);
+        }
+        for _ in 0..6 { m.cmd(&["seek", "10", "relative"]); std::thread::sleep(Duration::from_millis(120)); }
+        look("six quick steps", 3);
+        *on.lock().unwrap() = false;
+        // The engine loses one line itself where two loaded stretches meet.
+        assert!(bad <= 1);
+    }
 }

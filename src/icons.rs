@@ -7,9 +7,12 @@ pub const PUZZLE: &str = r#"<path d="M9 4.5a2.5 2.5 0 0 1 5 0V6h4a1.5 1.5 0 0 1 
 pub const GEAR: &str = r#"<path d="M4 6h9M17 6h3M4 12h3M11 12h9M4 18h9M17 18h3"/><circle cx="15" cy="6" r="2"/><circle cx="9" cy="12" r="2"/><circle cx="15" cy="18" r="2"/>"#;
 pub const SEARCH: &str = r#"<circle cx="11" cy="11" r="7.500"/><path d="m21 21-4.600-4.600"/>"#;
 /// The app's own mark: a moon behind a play button.
+pub const DISK: &str = r#"<path d="M5 3.500h11l4.500 4.500V19a1.500 1.500 0 0 1-1.500 1.500H5A1.500 1.500 0 0 1 3.500 19V5A1.500 1.500 0 0 1 5 3.500z"/><path d="M8 3.500V8.500h7V3.500M7.500 20.500V13.500h9v7"/>"#;
+pub const GLOBE: &str = r#"<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c5 5.500 5 12.500 0 18M12 3c-5 5.500-5 12.500 0 18"/>"#;
 pub const MARK: &str = r#"<path d="M9.2 5.7a6.4 6.4 0 0 0 0 12.600z" opacity=".5"/><path d="M13.300 6.500v11l8.200-5.500z"/>"#;
 pub const PLAY: &str = r#"<path d="M7 4.500v15l12.500-7.500z"/>"#;
 pub const PAUSE: &str = r#"<rect x="6" y="4.500" width="4" height="15" rx="1"/><rect x="14" y="4.500" width="4" height="15" rx="1"/>"#;
+pub const REFRESH: &str = r#"<path d="M20 5v5h-5"/><path d="M19.400 10A8 8 0 1 0 20 13.500"/>"#;
 pub const PLUS: &str = r#"<path d="M12 5v14M5 12h14"/>"#;
 pub const CHECK: &str = r#"<path d="m4.500 12.500 5 5 10-11"/>"#;
 pub const EYE: &str = r#"<path d="M2 12s3.500-7 10-7 10 7 10 7-3.500 7-10 7-10-7-10-7z"/><circle cx="12" cy="12" r="3"/>"#;
@@ -34,8 +37,6 @@ pub const FILM: &str = r#"<rect x="3" y="4" width="18" height="16" rx="2"/><path
 pub const HEART: &str = r#"<path d="M12 20.500S3 15.500 3 9.200A4.700 4.700 0 0 1 12 7a4.700 4.700 0 0 1 9 2.200c0 6.300-9 11.300-9 11.300z"/>"#;
 pub const LINK: &str = r#"<path d="M10 14a4.500 4.500 0 0 0 6.400 0l3-3A4.500 4.500 0 0 0 13 4.600l-1 1M14 10a4.500 4.500 0 0 0-6.400 0l-3 3a4.500 4.500 0 0 0 6.400 6.400l1-1"/>"#;
 pub const LOCK: &str = r#"<rect x="4.500" y="10.500" width="15" height="10.500" rx="2"/><path d="M8 10.500V7.500a4 4 0 0 1 8 0v3"/>"#;
-pub const MOON: &str = r#"<path d="M20 14.500A8.500 8.500 0 0 1 9.500 4a8.500 8.500 0 1 0 10.500 10.500z"/>"#;
-pub const MINI: &str = r#"<rect x="2.500" y="4.500" width="19" height="15" rx="2"/><path d="M12 12h6.500v4.500H12z"/>"#;
 pub const DICE: &str = r#"<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.500 8.500h.01M15.500 8.500h.01M12 12h.01M8.500 15.500h.01M15.500 15.500h.01"/>"#;
 pub const GRIP: &str = r#"<path d="M5 8.500h14M5 15.500h14"/>"#;
 pub const LIST: &str = r#"<path d="M8 6h13M8 12h13M8 18h13M3.500 6h.01M3.500 12h.01M3.500 18h.01"/>"#;

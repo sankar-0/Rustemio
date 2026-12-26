@@ -27,7 +27,7 @@ pub const LINE: C = C(0xffffff, 0.1);
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Page { Home, Discover, Library, Calendar, Addons, Settings, Search, Details, List }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Field { Search, AddonUrl, TmdbKey, Cue, Email, Pass }
+pub enum Field { Search, AddonUrl, TmdbKey, AiKey, Cue, Email, Pass }
 #[derive(Clone, PartialEq)]
 pub enum Modal { None, Login, Addon, Ask(String, Rc<Descriptor>),
     /// Add-ons used before signing in that the account does not have.
@@ -39,10 +39,6 @@ pub struct Login { pub web: bool, pub busy: bool, pub bad: bool,
     /// Add-ons and settings from before.
     pub before: Option<(Vec<Descriptor>, Settings)>,
 }
-/// When playing stops by itself.
-#[derive(Clone, Copy, PartialEq)]
-pub enum Sleep { At(Instant, u32), Episode }
-
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
 pub struct Cfg {
@@ -117,10 +113,18 @@ pub struct Cfg {
     pub ai_sub: u8,
     /// Open stremio:// links, which is what "Install" on the add-on sites is.
     pub links: bool,
-    pub sleep_btn: bool, pub mini_btn: bool, pub lucky: bool,
+    /// File in data/fonts that subtitles can be written in.
+    pub sub_font: String,
+    /// The user's own Gemini key, for translations that follow the conversation.
+    pub ai_key: String,
+    /// The streaming server runs from the start, and likely titles begin to load before they are opened.
+    pub quick: bool,
+    /// Facts about a source with signs, instead of the add-on's own text.
+    pub src_tidy: bool,
+    pub lucky: bool,
 }
 impl Default for Cfg {
-    fn default() -> Self { Cfg { quality: 1080, torrent: 1, arabic: false, tmdb_key: String::new(), scale: 100, volume: 100., auto_fallback: true, torrents: false, theme: "midnight".into(), preload: 2, pick: 400, buffer: 80, cache_gb: 2, poster: 100, look: Default::default(), motion: true, start: 0, sub: Default::default(), skip: 0, jump: false, lang: "en".into(), open: 0, on_top: false, accent: 0, titles: true, speed: 1., auto_full: false, fit: 0, fine: false, hide: 3, wheel_vol: true, vol_max: 150, even: false, no_sdh: false, ask_sub: false, sub_order: vec![], sub_from: String::new(), ask_src: false, same_src: true, src_first: false, card_play: false, services: true, sets: true, set_row: true, cast: true, similar: true, offers: true, country: "SA".into(), up_note: true, beta: false, up_seen: String::new(), ai_sub: 1, links: true, sleep_btn: true, mini_btn: true, lucky: true } }
+    fn default() -> Self { Cfg { quality: 1080, torrent: 1, arabic: false, tmdb_key: String::new(), scale: 100, volume: 100., auto_fallback: true, torrents: false, theme: "midnight".into(), preload: 2, pick: 400, buffer: 80, cache_gb: 2, poster: 100, look: Default::default(), motion: true, start: 0, sub: Default::default(), skip: 0, jump: false, lang: "en".into(), open: 0, on_top: false, accent: 0, titles: true, speed: 1., auto_full: false, fit: 0, fine: false, hide: 3, wheel_vol: true, vol_max: 150, even: false, no_sdh: false, ask_sub: false, sub_order: vec![], sub_from: String::new(), ask_src: false, same_src: true, src_first: false, card_play: false, services: true, sets: true, set_row: true, cast: true, similar: true, offers: true, country: "SA".into(), up_note: true, beta: false, up_seen: String::new(), ai_sub: 1, links: true, sub_font: String::new(), ai_key: String::new(), quick: true, src_tidy: true, lucky: true } }
 }
 
 #[derive(Default, Debug)]
@@ -161,9 +165,9 @@ pub struct App {
     pub rows: Vec<Row>, pub ar_rows: Vec<Row>, pub cont: Rc<Vec<Rc<Card>>>, pub search_rows: Vec<Row>, pub found: Vec<Rc<Card>>, pub story: Vec<Rc<Card>>, pub story_on: u8, pub story_first: bool, pub looking: bool, pub art_at: Option<(String, Instant)>, pub query: String, search_at: Option<Instant>,
     pub disc: Rc<Vec<Rc<Card>>>, pub lib: Rc<Vec<Rc<Card>>>, pub det: Det, pub season: u32, pub show_src: bool,
     pub hero: usize, pub hero_at: Instant, addons_seen: Vec<url::Url>, pub toast: Option<(String, Instant)>, pub up: crate::update::Updates,
-    pub login: Login, pub sleep: Option<Sleep>, warm_home: bool,
-    /// Where the window was, and its style, before it became the small player.
-    pub mini: Option<(windows::Win32::UI::WindowsAndMessaging::WINDOWPLACEMENT, isize)>,
+    pub login: Login, warm_home: bool, pub warms: Vec<crate::race::Warm>,
+    /// Where the pointer last really moved to, and when it last moved at all.
+    still: (f32, f32), still_at: Instant,
     pub tx: mpsc::Sender<Job>, jobs: mpsc::Receiver<Job>,
     pub link_poll: Option<Instant>, pub fullscreen: Option<windows::Win32::UI::WindowsAndMessaging::WINDOWPLACEMENT>, pub active: bool, pub addons_tab: u8, pub quit: bool, pub set_tab: u8, pub want_full: bool, pub full_ours: bool, pub sure: bool, pub last_hash: Option<String>, play_at: Option<(String, String, String, u64)>,
     pub extra: crate::pages::Extra, pub lists: HashMap<String, crate::pages::Listing>, pub list: String, pub sets: Rc<Vec<Rc<Card>>>, pub sets_asked: bool, pub det_len: f32, pub src_q: u32, pub src_menu: bool, pub src_rest: Option<(String, Instant)>, pub sub_drag: Option<(String, f32)>, pub sub_top: f32, pub origin: (String, &'static str), pub played: HashMap<String, crate::pages::Last>,
@@ -230,7 +234,7 @@ fn card_lib(m: &LibraryItem, badge: usize) -> Card {
 }
 
 /// Number following any of the markers ("👤 123").
-fn num_after(s: &str, marks: &[&str]) -> Option<f32> {
+pub fn num_after(s: &str, marks: &[&str]) -> Option<f32> {
     marks.iter().find_map(|m| {
         let rest = s.split(m).nth(1)?.trim_start_matches([' ', ':', '\u{fe0f}']);
         let n: String = rest.chars().take_while(|c| c.is_ascii_digit() || *c == '.').collect();
@@ -239,8 +243,11 @@ fn num_after(s: &str, marks: &[&str]) -> Option<f32> {
 }
 pub fn order_subs(cfg: &Cfg, addons: &[stremio_core::types::addon::Descriptor]) -> Vec<(String, String)> {
     let mut v = vec![("embedded".to_string(), crate::lang::tl("مدمجة في الملف").to_string())];
+    if cfg.ai_sub == 2 { v.push(("ai".into(), crate::lang::tl("الذكاء الاصطناعي").to_string())); }
     for a in addons.iter().filter(|a| a.manifest.resources.iter().any(|r| r.name() == "subtitles")) { if v.iter().all(|x| x.0 != a.manifest.id) { v.push((a.manifest.id.clone(), a.manifest.name.clone())); } }
-    let rank = |id: &String| if cfg.sub_order.is_empty() { (*id != cfg.sub_from) as usize } else { cfg.sub_order.iter().position(|o| o == id).unwrap_or(usize::MAX) };
+    let place = |id: &str| cfg.sub_order.iter().position(|o| o == id);
+    // Orders from before the translation had a place of its own: it follows what is in the file.
+    let rank = |id: &String| if cfg.sub_order.is_empty() { ((*id != cfg.sub_from) as usize, 0) } else if id == "ai" && place("ai").is_none() { (place("embedded").unwrap_or(0), 1) } else { (place(id).unwrap_or(usize::MAX), 0) };
     v.sort_by_key(|x| rank(&x.0));
     v
 }
@@ -289,12 +296,12 @@ impl App {
             g, img: Images::new(), core, core_rx, server: Server::default(), hwnd, video,
             page: Page::Home, stack: vec![], modal: Modal::None, pl: None, mpv: None, mpv_idle: now, warmed: String::new(), race: None, cues: HashMap::new(), cue_q: String::new(), cue_jump: false, style_len: 470., pre: None, intent: None, resting: None, srcs_at: None, set_len: 600., cache_mb: None,
             mouse: (-1., -1.), press: None, wheel: 0., shift: false, focus: None, sel_all: false,
-            texts: HashMap::from([(Field::TmdbKey, cfg.tmdb_key.clone())]), hits: vec![], sliders: vec![], drag: None, clip: vec![],
+            texts: HashMap::from([(Field::TmdbKey, cfg.tmdb_key.clone()), (Field::AiKey, cfg.ai_key.clone())]), hits: vec![], sliders: vec![], drag: None, clip: vec![],
             anims: HashMap::new(), scrolls: HashMap::new(), dt: 0.016, last: now, t0: now, animating: false, dirty: true, in_modal: false,
             hover_card: None, card_seen: false,
             rows: vec![], ar_rows: vec![], cont: Default::default(), search_rows: vec![], found: vec![], story: vec![], story_on: 0, story_first: false, looking: false, art_at: None, query: String::new(), search_at: None,
             disc: Default::default(), lib: Default::default(), det: Det::default(), season: 1, show_src: false,
-            hero: 0, hero_at: now, addons_seen: vec![], toast: None, up: Default::default(), login: Login::default(), sleep: None, mini: None, warm_home: false, tx, jobs, link_poll: None, fullscreen: None, active: true, addons_tab: 0, quit: false, set_tab: 7, want_full: false, full_ours: false, sure: false, last_hash: None, cfg,
+            hero: 0, hero_at: now, addons_seen: vec![], toast: None, up: Default::default(), login: Login::default(), warm_home: false, warms: vec![], still: (-1., -1.), still_at: now, tx, jobs, link_poll: None, fullscreen: None, active: true, addons_tab: 0, quit: false, set_tab: 7, want_full: false, full_ours: false, sure: false, last_hash: None, cfg,
             extra: Default::default(), lists: HashMap::new(), list: String::new(), sets: Default::default(), sets_asked: false, det_len: 780., src_q: 0, src_menu: false, src_rest: None, sub_drag: None, sub_top: 0., origin: Default::default(), played: load("sources").ok().flatten().unwrap_or_default(),
             play_at: std::env::var("RUSTEMIO_PLAY").ok().and_then(|s| { let v: Vec<&str> = s.split(' ').collect(); Some((v.first()?.to_string(), v.get(1)?.to_string(), v.get(2)?.to_string(), v.get(3)?.parse().ok()?)) }),
         };
@@ -554,12 +561,6 @@ impl App {
         let c = all[(n / 100) as usize % all.len()].clone();
         self.open(&c.ty, &c.id, None, false);
     }
-    fn tick_sleep(&mut self) {
-        if let Some(Sleep::At(t, _)) = self.sleep && Instant::now() >= t {
-            self.sleep = None;
-            if self.pl.is_some() { self.close_player(); self.say("انتهى مؤقت النوم"); }
-        }
-    }
     pub fn ask_addon(&mut self, link: &str) {
         let link = link.trim().replace("stremio://", "https://");
         let link = if link.contains("manifest.json") { link } else { format!("{}/manifest.json", link.trim_end_matches('/')) };
@@ -725,25 +726,29 @@ impl App {
         self.tick_player();
         self.tick_preload();
         self.tick_update();
-        self.tick_sleep();
         self.tick_warm();
         if self.toast.as_ref().is_some_and(|t| t.1.elapsed().as_secs() > 4) { self.toast = None; self.dirty = true; }
         if self.page == Page::Home && self.pl.is_none() && self.active && self.hero_at.elapsed().as_secs() >= 9 { self.hero += 1; self.hero_at = Instant::now(); self.dirty = true; }
         // Hand memory back once nothing has played for a while.
         if self.pl.is_none() {
             if self.mpv.is_some() && self.pre.is_none() && self.mpv_idle.elapsed().as_secs() > 45 { self.mpv = None; }
-            if self.server.running() && self.server.last_used.is_some_and(|t| t.elapsed().as_secs() > 180) { self.server.stop(); }
+            if self.server.running() && self.server.last_used.is_some_and(|t| t.elapsed().as_secs() > 180) && !self.quick() { self.server.stop(); }
         }
         if let Some((id, at, done)) = self.hover_card.clone() && !done && at.elapsed().as_millis() > 80 {
             self.hover_card = Some((id.clone(), at, true));
             if let Some((ty, id)) = id.split_once('\n') { self.prefetch(ty, id, None); }
         }
+        // Resting on it a little longer: its best source starts to come in as well.
+        if let Some((id, at, true)) = self.hover_card.clone() && at.elapsed().as_millis() > 400 && let Some((ty, id)) = id.split_once('\n') { self.warm_title(ty, id); }
     }
     /// The titles most likely to be opened next have their sources looked up right after the start.
     fn tick_warm(&mut self) {
-        if self.warm_home || self.cfg.preload == 0 || self.cont.is_empty() || self.t0.elapsed().as_millis() < 1500 { return }
+        if self.warm_home || self.cfg.preload == 0 || self.t0.elapsed().as_millis() < 1500 { return }
+        if self.quick() { let _ = self.server.ensure(self.cfg.torrent); }
+        if self.cont.is_empty() { return }
         self.warm_home = true;
         for c in self.cont.iter().take(3) { self.prefetch(&c.ty, &c.id, c.video.as_deref()); }
+        for c in self.cont.clone().iter().take(2) { self.warm_title(&c.ty, &c.id); }
     }
     fn on_event(&mut self, e: Event) {
         match e {
@@ -752,7 +757,7 @@ impl App {
             Event::UserAuthenticated { .. } => self.signed_in(),
             Event::UserLoggedOut { .. } => { if let Some((_, set)) = self.login.before.take() { self.settings(|s| *s = set); } self.say("تم تسجيل الخروج") }
             Event::Error { error, source } => {
-                if matches!(*source, Event::UserAuthenticated { .. }) { (self.login.busy, self.login.bad, self.login.before) = (false, true, None); self.dirty = true; }
+                if matches!(*source, Event::UserAuthenticated { .. }) { (self.login.busy, self.login.bad, self.login.before) = (false, true, None); self.dirty = true; if self.login.web { self.say("ما ضبط الدخول، جرّب بكود جديد"); self.account_web(); } }
                 let s = format!("{error:?}");
                 eprintln!("core error: {s}");
                 if s.contains("AddonAlreadyInstalled") { self.modal = Modal::None; self.say("الإضافة مثبتة من قبل"); }
@@ -808,6 +813,7 @@ impl App {
         let full = r(0., 0., self.g.w, self.g.h);
         self.clip = vec![full];
         if self.pl.is_some() { self.draw_player(); } else {
+            self.glow();
             match self.page {
                 Page::Home => self.home(), Page::Discover => self.discover(), Page::Library => self.library(), Page::Calendar => self.calendar(),
                 Page::Addons => self.addons(), Page::Settings => self.settings_page(), Page::Search => self.search_page(), Page::Details => self.details(), Page::List => self.list_page(),
@@ -938,9 +944,9 @@ impl App {
         if self.cfg.arabic { Some(ar::logo(ty, id)?.or(other)) } else { Some(other) }
     }
     /// Draws a title as its own art at the bottom right of `a`. False: write the name instead. Stays empty for a moment while the art loads, so the name does not flash first.
-    pub fn title_art(&mut self, id: &str, logo: Option<Option<String>>, a: R, alpha: f32) -> bool { self.title_art_at(id, logo, a, alpha, false).is_some() }
+    pub fn title_art(&mut self, id: &str, logo: Option<Option<String>>, a: R, alpha: f32) -> bool { self.title_art_at(id, logo, a, alpha, false, false).is_some() }
     /// The same, half way up `a` when `mid`; gives the height drawn.
-    pub fn title_art_at(&mut self, id: &str, logo: Option<Option<String>>, a: R, alpha: f32, mid: bool) -> Option<f32> {
+    pub fn title_art_at(&mut self, id: &str, logo: Option<Option<String>>, a: R, alpha: f32, mid: bool, center: bool) -> Option<f32> {
         let px = (a.w * self.g.scale).ceil() as u32;
         if let Some(url) = &logo {
             let Some(url) = url else { return None };
@@ -951,7 +957,7 @@ impl App {
                 // Long thin art and tall art get about the same weight.
                 let k = (a.w / b.w).min(a.h / b.h).min((a.w * a.h * 0.62 / (b.w * b.h)).sqrt());
                 let (w, h) = (b.w * k, b.h * k);
-                self.g.contain(&b, r(a.right() - w, if mid { a.y + (a.h - h) / 2. } else { a.bottom() - h }, w, h), f * alpha, false);
+                self.g.contain(&b, r(if center { a.x + (a.w - w) / 2. } else { a.right() - w }, if mid { a.y + (a.h - h) / 2. } else { a.bottom() - h }, w, h), f * alpha, false);
                 if f < 1. { self.animating = true; }
                 return Some(h);
             }
@@ -1035,10 +1041,17 @@ impl App {
         self.dirty = true;
     }
     pub fn mouse_move(&mut self, p: (f32, f32)) {
+        // Windows repeats the last position now and then, and some mice tremble on the desk: neither is a hand on the mouse.
+        let far = (p.0 - self.still.0).abs() + (p.1 - self.still.1).abs();
+        if far < 0.5 && self.mouse == p { return }
+        let hand = far >= 8.;
+        if hand || self.still_at.elapsed().as_millis() > 600 { self.still = p; }
+        self.still_at = Instant::now();
+        if !hand && self.cursor_hidden() { return }
         self.mouse = p;
         if let Some(s) = self.drag.clone() { s.1(self, ((p.0 - s.0.x) / s.0.w).clamp(0., 1.), false); }
         self.dirty = true;
-        self.player_moved();
+        if hand { self.player_moved(); }
     }
     pub fn mouse_up(&mut self, p: (f32, f32)) {
         self.dirty = true;
@@ -1048,7 +1061,6 @@ impl App {
         self.focus = None;
         if let Some(h) = self.hits.iter().rev().find(|h| h.0.has(p)).cloned() { h.1(self); }
     }
-    pub fn over_button(&self, p: (f32, f32)) -> bool { self.hits.iter().any(|h| h.0.has(p)) || self.sliders.iter().any(|s| s.0.has(p)) }
     pub fn over_hit(&self) -> bool { self.hits.iter().rev().find(|h| h.0.has(self.mouse)).is_some_and(|h| h.0.w < self.g.w * 0.8 || h.0.h < 100.) || self.sliders.iter().any(|s| s.0.has(self.mouse)) }
     pub fn char(&mut self, c: char) {
         let Some(f) = self.focus else { return };
@@ -1074,6 +1086,7 @@ impl App {
                     Field::Search => self.submit_search(),
                     Field::AddonUrl => { let u = self.texts.remove(&f).unwrap_or_default(); self.ask_addon(&u); }
                     Field::TmdbKey => self.save_tmdb(),
+                    Field::AiKey => self.save_ai_key(),
                     Field::Cue => self.focus = None,
                     Field::Email => self.focus = Some(Field::Pass),
                     Field::Pass => self.sign_in(),
@@ -1107,6 +1120,7 @@ impl App {
         }
     }
     fn page_key(&self) -> String { match self.page { Page::Details => "det".into(), Page::List => format!("List{}", self.list), p => format!("{p:?}") } }
+    pub fn quick(&self) -> bool { self.cfg.quick && self.cfg.torrents && self.cfg.preload > 0 }
     pub fn save_tmdb(&mut self) {
         self.cfg.tmdb_key = self.texts.get(&Field::TmdbKey).cloned().unwrap_or_default().trim().to_string();
         *ar::TMDB_KEY.lock().unwrap() = self.cfg.tmdb_key.clone();

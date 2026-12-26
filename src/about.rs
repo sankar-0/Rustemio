@@ -1,0 +1,143 @@
+//! What a source says about itself, sorted out. Add-ons put everything in one free text, each in its own order.
+use crate::{app::*, gfx::*, icons};
+use stremio_core::types::resource::{Stream, StreamSource};
+
+#[derive(Default, Debug, PartialEq)]
+pub struct About { pub res: &'static str, pub tags: Vec<&'static str>, pub sound: Vec<&'static str>, pub seeds: Option<u32>, pub size: Option<f32>, pub site: String, pub langs: Vec<&'static str>, pub file: String }
+
+/// The words of a release name: "WEB-DL" and "web.dl" are both "web dl", with a space at each end.
+fn words(s: &str) -> String { format!(" {} ", s.to_lowercase().split(|c: char| !c.is_alphanumeric() && c != '+').filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" ")) }
+/// Size in GB: the number standing before its unit.
+fn size_in(s: &str) -> Option<f32> {
+    let s = s.replace('\u{a0}', " ").to_uppercase();
+    let one = |s: &str| {
+        for (unit, k) in [("TB", 1024.), ("TIB", 1024.), ("GB", 1.), ("GIB", 1.), ("MB", 1. / 1024.), ("MIB", 1. / 1024.)] {
+            for (i, _) in s.match_indices(unit) {
+                if s[i + unit.len()..].starts_with(|c: char| c.is_alphanumeric() || c == '/') { continue }
+                let head = s[..i].trim_end();
+                let n: String = head.chars().rev().take_while(|c| c.is_ascii_digit() || matches!(c, '.' | ',')).collect::<Vec<_>>().into_iter().rev().collect();
+                if let Ok(n) = n.replace(',', ".").parse::<f32>() && n > 0. { return Some(n * k) }
+            }
+        }
+        None
+    };
+    s.split('💾').nth(1).and_then(|x| one(x.lines().next()?)).or_else(|| one(&s))
+}
+fn lang_of(country: &str) -> Option<&'static str> {
+    Some(match country {
+        "GB" | "US" | "AU" | "CA" => "eng", "SA" | "EG" | "AE" | "KW" | "QA" | "IQ" | "MA" => "ara", "FR" => "fre", "ES" => "spa", "MX" => "spl", "DE" => "ger", "TR" => "tur", "IT" => "ita", "JP" => "jpn", "KR" => "kor",
+        "RU" => "rus", "IN" => "hin", "PT" => "por", "BR" => "pob", "CN" => "chi", "TW" => "zht", "IR" => "per", "NL" => "dut", "PL" => "pol", "SE" => "swe", "NO" => "nor", "DK" => "dan", "FI" => "fin", "GR" => "gre", "IL" => "heb",
+        "ID" => "ind", "MY" => "may", "TH" => "tha", "VN" => "vie", "RO" => "rum", "CZ" => "cze", "HU" => "hun", "BG" => "bul", "UA" => "ukr", "HR" => "hrv", "RS" => "srp", "SI" => "slv", "SK" => "slo", "LV" => "lav", "LT" => "lit", "EE" => "est", _ => return None,
+    })
+}
+/// Flags are two letters of a country, each in its own sign.
+fn langs_in(s: &str) -> Vec<&'static str> {
+    let mut out = vec![];
+    let mut first: Option<char> = None;
+    for c in s.chars() {
+        let Some(l) = (c as u32).checked_sub(0x1f1e6).filter(|n| *n < 26).map(|n| (b'A' + n as u8) as char) else { first = None; continue };
+        match first.take() { Some(a) => if let Some(l) = lang_of(&format!("{a}{l}")) && !out.contains(&l) { out.push(l) }, None => first = Some(l) }
+    }
+    out
+}
+
+pub fn about(s: &Stream) -> About {
+    let (name, desc, file) = (s.name.as_deref().unwrap_or(""), s.description.as_deref().unwrap_or(""), s.behavior_hints.filename.as_deref().unwrap_or(""));
+    let all = format!("{name}\n{desc}\n{file}");
+    let w = words(&all);
+    let has = |k: &[&str]| k.iter().any(|k| w.contains(&format!(" {k} ")));
+    let mut a = About { res: match lines_of(s) { 2160 => "4K", 1440 => "1440p", 1080 => "1080p", 720 => "720p", 480 => "480p", _ => "" }, ..Default::default() };
+    let mut tag = |on: bool, t| if on { a.tags.push(t) };
+    tag(["⚡", "[RD+]", "[TB+]", "[PM+]", "[AD+]"].iter().any(|k| all.contains(k)), "⚡");
+    tag(has(&["dv", "dovi", "dolby vision"]), "DV");
+    if has(&["hdr10+", "hdr10plus"]) { tag(true, "HDR10+") } else { tag(has(&["hdr", "hdr10"]), "HDR") }
+    let rip = if has(&["cam", "hdcam", "camrip", "telesync", "hdts", "telecine"]) { "CAM" } else if has(&["remux", "bdremux"]) { "REMUX" } else if has(&["bluray", "blu ray", "bdrip", "brrip", "bdrips"]) { "BluRay" }
+        else if has(&["web dl", "webdl"]) { "WEB-DL" } else if has(&["webrip", "web rip"]) { "WEBRip" } else if has(&["web"]) { "WEB" } else if has(&["hdtv", "tvrip"]) { "HDTV" } else if has(&["dvdrip", "dvd"]) { "DVD" } else { "" };
+    tag(!rip.is_empty(), rip);
+    let codec = if has(&["av1"]) { "AV1" } else if has(&["x265", "h265", "h 265", "hevc"]) { "HEVC" } else if has(&["x264", "h264", "h 264", "avc"]) { "H.264" } else { "" };
+    tag(!codec.is_empty(), codec);
+    tag(has(&["3d"]), "3D");
+    let mut say = |on: bool, t| if on { a.sound.push(t) };
+    say(has(&["atmos"]), "Atmos");
+    let kind = if has(&["truehd"]) { "TrueHD" } else if has(&["dts hd", "dts x"]) { "DTS-HD" } else if has(&["dts"]) { "DTS" } else if ["ddp", "eac3", "dd+", "e ac3", "e ac 3"].iter().any(|k| w.contains(&format!(" {k}"))) { "DD+" }
+        else if has(&["ac3", "dd5 1", "dd 5 1", "dd2 0"]) { "DD" } else if has(&["flac"]) { "FLAC" } else if has(&["opus"]) { "Opus" } else if w.contains(" aac") { "AAC" } else { "" };
+    say(!kind.is_empty(), kind);
+    if w.contains("7 1 ") { say(true, "7.1") } else if w.contains("5 1 ") { say(true, "5.1") }
+    a.seeds = num_after(&all.to_lowercase(), &["👤", "👥", "🌱", "seeders", "seeds"]).map(|n| n as u32);
+    a.size = s.behavior_hints.video_size.filter(|n| *n > 1 << 20).map(|n| n as f32 / (1u64 << 30) as f32).or_else(|| size_in(&all));
+    a.site = ["⚙️", "⚙", "🔎", "🌐", "🔗"].iter().find_map(|m| desc.split(m).nth(1)).map(|x| x.trim_start_matches('\u{fe0f}').lines().next().unwrap_or("").trim().chars().take(22).collect()).unwrap_or_default();
+    a.langs = langs_in(&all);
+    if (has(&["arabic"]) || all.contains("مدبلج") || all.contains("مترجم")) && !a.langs.contains(&"ara") { a.langs.push("ara"); }
+    // His language is what he looks for among twenty flags.
+    a.langs.sort_by_key(|l| match *l { "ara" => 0, "eng" => 1, _ => 2 });
+    let line = desc.lines().map(str::trim).find(|l| !l.is_empty() && !l.contains(['👤', '💾', '⚙']));
+    a.file = if file.is_empty() { line.unwrap_or("").into() } else { file.into() };
+    a
+}
+pub fn size_text(gb: f32) -> String { if gb >= 100. { format!("{gb:.0} GB") } else if gb >= 1. { format!("{gb:.1} GB") } else { format!("{:.0} MB", gb * 1024.) } }
+
+pub const ROW: f32 = 108.;
+impl App {
+    /// One source: quality and kind, then people, size, place and sound with their signs, then languages and the file's name.
+    pub fn about_row(&mut self, s: &Src, a: R, hot: bool) {
+        let i = about(&s.stream);
+        let (right, end) = (a.right() - 16., a.x + 104.);
+        let mut x = right;
+        // Without a quality its own name says the most.
+        let name = s.title.lines().next().unwrap_or("").to_string();
+        let big: &str = if i.res.is_empty() { &name } else { i.res };
+        let st = t(if i.res.is_empty() { 15. } else { 21. }, W::Black, HI).mid();
+        let w = self.g.measure(big, 260., st).0 + 2.;
+        self.g.text(big, r(x - w, a.y + 8., w, 30.), st);
+        x -= w + 10.;
+        for tag in &i.tags {
+            let st = t(12.5, W::Bold, if *tag == "CAM" { raw(0xff8a80) } else { HI }).center().mid().verbatim();
+            let w = self.g.measure(tag, 120., st).0 + 16.;
+            if x - w < end { break }
+            let b = r(x - w, a.y + 12., w, 23.);
+            self.g.fill(b, 7., C(0xffffff, 0.11));
+            self.g.text(tag, b, st);
+            x -= w + 6.;
+        }
+        // People come first: they decide how soon it starts.
+        let mut x = right;
+        let torrent = matches!(s.stream.source, StreamSource::Torrent { .. });
+        let mut facts: Vec<(&'static str, String, C)> = vec![];
+        if let Some(n) = i.seeds { facts.push((icons::USER, n.to_string(), if n >= 20 { raw(0x8fe0a0) } else if n >= 5 { raw(0xf2d479) } else { raw(0xff8a80) })); }
+        if let Some(n) = i.size { facts.push((icons::DISK, size_text(n), HI)); }
+        if !i.sound.is_empty() { facts.push((icons::AUDIO, i.sound.join(" "), MUTED)); }
+        let site = if i.site.is_empty() { s.addon.clone() } else { i.site.clone() };
+        if !site.is_empty() { facts.push((if torrent { icons::GLOBE } else { icons::LINK }, site, MUTED)); }
+        for (icon, text, c) in facts {
+            let st = t(14., W::Bold, c).mid().verbatim();
+            let w = self.g.measure(&text, 220., st).0 + 2.;
+            if x - w - 22. < a.x + 52. { continue }
+            self.g.icon(icon, x - 8., a.y + 56., 16., c, false);
+            self.g.text(&text, r(x - 22. - w, a.y + 44., w, 24.), st);
+            x -= w + 38.;
+        }
+        let mut x = right;
+        for l in i.langs.iter().take(4) { self.flag_at(l, r(x - 22., a.y + 77., 22., 15.)); x -= 28.; }
+        if i.langs.len() > 4 { let n = format!("+{}", i.langs.len() - 4); self.g.text(&n, r(x - 30., a.y + 73., 28., 22.), t(12.5, W::Bold, MUTED).mid().verbatim()); x -= 34.; }
+        if !i.langs.is_empty() { x -= 4.; }
+        self.g.text(&i.file, r(a.x + 52., a.y + 73., x - a.x - 52., 22.), t(12.5, W::Medium, if hot { MUTED } else { DIM }).body().mid().verbatim());
+        self.g.icon(icons::PLAY, a.x + 28., a.bottom() - 26., 20., C(0xffffff, if hot { 1. } else { 0.4 }), true);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn s(name: &str, desc: &str) -> Stream { serde_json::from_value(serde_json::json!({ "infoHash": "ec13e3962229a9418eb50d395380ac0e2b7aac5b", "name": name, "description": desc })).unwrap() }
+    #[test]
+    fn reads_sources() {
+        let a = about(&s("Torrentio\n4k DV | HDR10+", "The Matrix (1999) 2160p H265 BluRay Rip 10 bit DV HDR10+ ita eng AC3 5.1 sub ita eng Licdom\n👤 42 💾 4 GB ⚙️ TorrentGalaxy\n🇬🇧 / 🇮🇹"));
+        assert_eq!((a.res, a.tags.clone(), a.sound.clone()), ("4K", vec!["DV", "HDR10+", "BluRay", "HEVC"], vec!["DD", "5.1"]));
+        assert_eq!((a.seeds, a.size, a.site.as_str(), a.langs.clone()), (Some(42), Some(4.), "TorrentGalaxy", vec!["eng", "ita"]));
+        assert!(a.file.starts_with("The Matrix (1999)"));
+        let a = about(&s("X 1080p", "Show.S01E01.1080p.WEB-DL.DDP5.1.Atmos.x264-A.mkv\n👤 3 💾 710.3 MB ⚙️ EXT"));
+        assert_eq!((a.tags.clone(), a.sound.clone(), size_text(a.size.unwrap())), (vec!["WEB-DL", "H.264"], vec!["Atmos", "DD+", "5.1"], "710 MB".into()));
+        let a = about(&s("Something", "no details"));
+        assert_eq!((a.res, a.seeds, a.size, a.file.as_str()), ("", None, None, "no details"));
+    }
+}

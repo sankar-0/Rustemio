@@ -80,7 +80,8 @@ pub async fn get_text(url: &str) -> Body {
 
 /// Shared by every GET: concurrent callers join one request, catalogs and metas survive restarts.
 pub async fn cached_get(url: String) -> Body {
-    if url.contains("127.0.0.1") || url.contains("localhost") || url.contains("api.strem.io") {
+    // Sign-in codes: a kept answer would give the same code again, and "not yet" long after it was approved.
+    if url.contains("127.0.0.1") || url.contains("localhost") || url.contains("api.strem.io") || url.contains("link.stremio.com") {
         return get_text(&url).await;
     }
     let cell = {
@@ -234,4 +235,13 @@ impl Env for AppEnv {
     fn log(message: String) {
         eprintln!("[core] {message}");
     }
+}
+
+/// How long openings took, kept on this computer only, to find out why one was slow.
+pub fn note(line: &str) {
+    use std::io::Write;
+    let f = DATA.join("speed.log");
+    let _ = std::fs::create_dir_all(&*DATA);
+    let big = std::fs::metadata(&f).is_ok_and(|m| m.len() > 100_000);
+    if let Ok(mut f) = std::fs::OpenOptions::new().create(true).write(true).append(!big).truncate(big).open(&f) { let _ = writeln!(f, "{} {line}", chrono::Local::now().format("%m-%d %H:%M:%S")); }
 }

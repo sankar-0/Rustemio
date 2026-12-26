@@ -1,6 +1,6 @@
 [package]
 name = "rustemio"
-version = "0.3.0"
+version = "0.5.1"
 edition = "2024"
 
 [dependencies]
@@ -26,7 +26,7 @@ features = [
   "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging",
   "Win32_Security", "Win32_System_Com", "Win32_System_DataExchange", "Win32_System_JobObjects", "Win32_System_LibraryLoader",
   "Win32_System_Memory", "Win32_System_Ole", "Win32_System_Power", "Win32_System_Registry", "Win32_System_Threading", "Win32_UI_HiDpi",
-  "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging",
+  "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging",
 ]
 
 # Dependencies stay optimised even in debug builds; ours compile fast.

@@ -50,7 +50,7 @@ Several sources are tried at once and the first one that really delivers plays. 
 <td width="50%" valign="top">
 
 ### Subtitles your way
-Font, colour, size, height, outline, shadow and box. Drag your subtitle sources into order, and fix timing by picking the line you just heard. If the file only has English inside, AI turns it into Arabic while you watch, already in sync.
+Font, colour, size, height, outline, shadow and box, or load a font file of your own. Drag your subtitle sources into order, and fix timing by picking the line you just heard. If the file only has English inside, AI turns it into Arabic while you watch, already in sync.
 
 </td>
 </tr>
@@ -64,7 +64,7 @@ Type a title in any spelling, in English or Arabic. Forgot the name? Describe th
 <td valign="top">
 
 ### Made for binge watching
-Skip intros and recaps, jump to the next episode, and open the episode list without leaving the player. Shrink the video to a small window, or set a sleep timer.
+Skip intros and recaps, jump to the next episode, and open the episode list without leaving the player.
 
 </td>
 </tr>
@@ -78,7 +78,7 @@ Browse by streaming service, film series or cast, and see where a title is strea
 <td valign="top">
 
 ### Looks like you want
-Six layouts, eight colour themes, your own accent colour, and a full right-to-left interface in Arabic.
+Nine layouts, eight colour themes, your own accent colour, and a full right-to-left interface in Arabic.
 
 </td>
 </tr>
@@ -89,7 +89,7 @@ It works with Stremio add-ons, and with your Stremio account if you want your li
 <div align="center">
 <img src="docs/details.png" alt="A film's page with its cast and where to watch it">
 <br><br>
-<img src="docs/subtitles.png" width="49%" alt="Subtitle settings with sources in order"> <img src="docs/layouts.png" width="49%" alt="Six ready layouts">
+<img src="docs/subtitles.png" width="49%" alt="Subtitle settings with sources in order"> <img src="docs/layouts.png" width="49%" alt="Ready layouts">
 </div>
 
 ## Install
@@ -109,7 +109,6 @@ The installer is not code signed, so Windows may warn about an unknown publisher
 | <kbd>Enter</kbd> | Skip intro, or next episode | <kbd>[</kbd> <kbd>]</kbd> | Speed |
 | <kbd>E</kbd> | Episode list | <kbd>M</kbd> | Mute |
 | <kbd>N</kbd> | Next episode | <kbd>F</kbd> | Full screen |
-| <kbd>P</kbd> | Mini player | <kbd>T</kbd> | Sleep timer |
 
 ## Privacy
 
@@ -120,7 +119,7 @@ Settings, library and sign-in stay in the `data` folder beside the app. Some fea
 | Title search | IMDb, TMDB and your add-ons get the search text |
 | Story search | Wikipedia gets the text; Arabic text may go to Google Translate |
 | Services, similar titles, where to watch | JustWatch gets the title and your country code |
-| AI Arabic subtitles | Google Translate gets the text of the English subtitle |
+| AI Arabic subtitles | Google Translate gets the text of the English subtitle. With your own Gemini key, Google Gemini gets it too, along with the title, and may use it to improve its products on the free plan |
 | Skip intro | introdb.app and theintrodb.org get the IMDb id, season and episode |
 | Updates | GitHub is asked for the list of releases |
 

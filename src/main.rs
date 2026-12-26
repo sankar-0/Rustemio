@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-mod ai; mod app; mod ar; mod design; mod env; mod extra; mod gfx; mod icons; mod img; mod index; mod lang; mod links; mod logos; mod model; mod mpv; mod pages; mod player; mod race; mod search; mod server; mod skip; mod subs; mod update; mod views;
+mod about; mod ai; mod app; mod ar; mod design; mod env; mod extra; mod gfx; mod icons; mod img; mod index; mod lang; mod links; mod logos; mod model; mod mpv; mod pages; mod player; mod race; mod search; mod server; mod skip; mod subs; mod update; mod views;
 
 use app::*;
 use std::{cell::RefCell, sync::atomic::Ordering, time::{Duration, Instant}};
@@ -66,41 +66,7 @@ pub fn show_video(a: &mut App, on: bool) {
         SetThreadExecutionState(if on { ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS });
     }
 }
-/// Turns the player into a small window in the corner, above everything else, and back.
-pub fn toggle_mini(a: &mut App) {
-    unsafe {
-        let frame = WS_OVERLAPPEDWINDOW.0 as isize;
-        if let Some((p, style)) = a.mini.take() {
-            SMALL.store(false, Ordering::Relaxed);
-            SetWindowLongPtrW(a.hwnd, GWL_STYLE, style);
-            let _ = SetWindowPlacement(a.hwnd, &p);
-            let _ = SetWindowPos(a.hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
-            on_top(a);
-        } else {
-            if !a.pl.as_ref().is_some_and(|p| p.visible) { return }
-            if a.fullscreen.is_some() { toggle_fullscreen(a); }
-            let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
-            let _ = GetWindowPlacement(a.hwnd, &mut p);
-            let style = GetWindowLongPtrW(a.hwnd, GWL_STYLE);
-            if IsZoomed(a.hwnd).as_bool() { let _ = ShowWindow(a.hwnd, SW_RESTORE); }
-            let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-            let _ = GetMonitorInfoW(MonitorFromWindow(a.hwnd, MONITOR_DEFAULTTONEAREST), &mut m);
-            a.mini = Some((p, style));
-            SMALL.store(true, Ordering::Relaxed);
-            SetWindowLongPtrW(a.hwnd, GWL_STYLE, style & !frame);
-            let k = GetDpiForWindow(a.hwnd) as i32;
-            let (w, h, gap, q) = (480 * k / 96, 270 * k / 96, 20 * k / 96, m.rcWork);
-            // Test runs stay off the screen.
-            let x = if std::env::var_os("RUSTEMIO_TEST").is_some() { -6000 } else { q.right - w - gap };
-            let _ = SetWindowPos(a.hwnd, Some(HWND_TOPMOST), x, q.bottom - h - gap, w, h, SWP_FRAMECHANGED | SWP_NOACTIVATE);
-            if let Some(p) = &mut a.pl { (p.menu, p.panel) = (player::Menu::None, false); }
-        }
-    }
-    rescale(a);
-}
-static SMALL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 pub fn toggle_fullscreen(a: &mut App) {
-    if a.mini.is_some() { return toggle_mini(a) }
     unsafe {
         let style = GetWindowLongPtrW(a.hwnd, GWL_STYLE);
         let frame = WS_OVERLAPPEDWINDOW.0 as isize;
@@ -131,11 +97,6 @@ fn pump() -> bool {
         for i in Q.with(|q| std::mem::take(&mut *q.borrow_mut())) {
             match i {
                 In::Move(x, y) => a.mouse_move((x * k, y * k)),
-                In::Down(x, y) if a.mini.is_some() && !a.over_button((x * k, y * k)) => unsafe {
-                    // Outside the buttons the small window is dragged by its picture.
-                    let _ = ReleaseCapture();
-                    let _ = PostMessageW(Some(a.hwnd), WM_NCLBUTTONDOWN, WPARAM(HTCAPTION as usize), LPARAM(0));
-                },
                 In::Down(x, y) => { a.mouse = (x * k, y * k); a.mouse_down((x * k, y * k)) }
                 In::Up(x, y) => a.mouse_up((x * k, y * k)),
                 In::Wheel(d) => { a.wheel += d; a.dirty = true }
@@ -189,7 +150,7 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 if d.dwData == LINK && d.cbData < 9000 && !d.lpData.is_null() { push(In::Link(String::from_utf8_lossy(std::slice::from_raw_parts(d.lpData as *const u8, d.cbData as usize)).into_owned())); }
                 return LRESULT(1);
             }
-            WM_GETMINMAXINFO if !SMALL.load(Ordering::Relaxed) => { (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 940, y: 600 }; return LRESULT(0) }
+            WM_GETMINMAXINFO => { (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 940, y: 600 }; return LRESULT(0) }
             WM_SETCURSOR if l.0 & 0xffff == HTCLIENT as isize => {
                 let (hide, hand) = APP.with(|a| a.try_borrow().ok().and_then(|a| a.as_ref().map(|a| (a.cursor_hidden(), a.over_hit()))).unwrap_or_default());
                 SetCursor(if hide { None } else { LoadCursorW(None, if hand { IDC_HAND } else { IDC_ARROW }).ok() });
@@ -248,6 +209,7 @@ fn main() -> Result<()> {
         let (w, h) = client(hwnd);
         let g = gfx::Gfx::new(hwnd, w, h, scale(hwnd, &cfg))?;
         let mut a = App::new(hwnd, video, g, cfg);
+        a.load_font();
         a.server.cache_gb = a.cfg.cache_gb;
         // Ready before the first click.
         if a.cfg.torrents { let _ = a.server.ensure(a.cfg.torrent); }

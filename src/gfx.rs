@@ -95,9 +95,9 @@ pub enum Al { Right, Left, Center }
 pub enum W { Medium, Bold, Black }
 
 #[derive(Clone, Copy)]
-pub struct T { pub size: f32, pub w: W, pub c: C, pub al: Al, pub lines: u32, pub mid: bool, pub wide: bool, pub own: bool, pub brand: bool }
+pub struct T { pub size: f32, pub w: W, pub c: C, pub al: Al, pub lines: u32, pub mid: bool, pub wide: bool, pub own: bool, pub brand: bool, pub mine: bool }
 /// Headings and labels: Thmanyah with its elongated (ss01) letterforms.
-pub const fn t(size: f32, w: W, c: C) -> T { T { size, w, c, al: Al::Right, lines: 1, mid: false, wide: true, own: true, brand: false } }
+pub const fn t(size: f32, w: W, c: C) -> T { T { size, w, c, al: Al::Right, lines: 1, mid: false, wide: true, own: true, brand: false, mine: false } }
 impl T {
     pub const fn center(mut self) -> T { self.al = Al::Center; self }
     pub const fn left(mut self) -> T { self.al = Al::Left; self }
@@ -107,6 +107,8 @@ impl T {
     pub const fn verbatim(mut self) -> T { self.own = false; self }
     /// Thmanyah in English too: the subtitle look is the user's choice.
     pub const fn thmanyah(mut self) -> T { self.brand = true; self }
+    /// The font file the user added for subtitles.
+    pub const fn mine(mut self) -> T { self.mine = true; self.wide = false; self }
     /// Regular letterforms, for running text.
     pub const fn body(mut self) -> T { self.wide = false; self }
 }
@@ -118,7 +120,7 @@ pub struct Bmp { pub brush: ID2D1BitmapBrush1, pub w: f32, pub h: f32,
     /// Average brightness of what is not see-through, 0 to 255; negative for a picture without transparency.
     pub light: f32 }
 
-type LayoutKey = (String, i32, W, Al, i32, u32, bool, bool);
+type LayoutKey = (String, i32, W, Al, i32, u32, bool, bool, bool);
 
 pub struct Gfx {
     pub dc: ID2D1DeviceContext5,
@@ -129,6 +131,8 @@ pub struct Gfx {
     dw: IDWriteFactory5,
     fonts: IDWriteFontCollection1,
     family: HSTRING,
+    loader: IDWriteInMemoryFontFileLoader,
+    own: Option<(IDWriteFontCollection1, HSTRING)>,
     /// A plain face for the English interface; Thmanyah's Latin letters are ornate and tire the eye in menus.
     latin: HSTRING,
     brush: ID2D1SolidColorBrush,
@@ -148,7 +152,30 @@ static FONTS: [&[u8]; 3] = [
     include_bytes!("../assets/fonts/thmanyahserifdisplay-Black.otf"),
 ];
 
+/// A collection holding just these files, and the name of its first family.
+fn collect(dw: &IDWriteFactory5, loader: &IDWriteInMemoryFontFileLoader, files: &[&[u8]]) -> Result<(IDWriteFontCollection1, HSTRING)> {
+    unsafe {
+        let set: IDWriteFontSetBuilder1 = dw.CreateFontSetBuilder()?;
+        for f in files { set.AddFontFile(&loader.CreateInMemoryFontFileReference(dw, f.as_ptr() as _, f.len() as u32, None)?)?; }
+        let fonts = dw.CreateFontCollectionFromFontSet(&set.CreateFontSet()?)?;
+        let names = fonts.GetFontFamily(0)?.GetFamilyNames()?;
+        let mut buf = [0u16; 256];
+        names.GetString(0, &mut buf)?;
+        Ok((fonts, HSTRING::from_wide(&buf[..names.GetStringLength(0)? as usize])))
+    }
+}
+
 impl Gfx {
+    /// Takes a font file for `T::mine`, or lets go of it. False when it is not a font.
+    pub fn own_font(&mut self, file: Option<&[u8]>) -> bool {
+        let made = file.map(|f| collect(&self.dw, &self.loader, &[f]));
+        if matches!(made, Some(Err(_))) { return false }
+        self.own = made.and_then(|m| m.ok());
+        self.layouts.borrow_mut().retain(|k, _| !k.8);
+        true
+    }
+    /// Name of the user's font.
+    pub fn own_name(&self) -> Option<String> { self.own.as_ref().map(|o| o.1.to_string()) }
     pub fn new(hwnd: HWND, pw: u32, ph: u32, scale: f32) -> Result<Gfx> {
         unsafe {
             let mut dev = None;
@@ -178,15 +205,7 @@ impl Gfx {
             let dw: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_SHARED)?;
             let loader = dw.CreateInMemoryFontFileLoader()?;
             dw.RegisterFontFileLoader(&loader)?;
-            let set: IDWriteFontSetBuilder1 = dw.CreateFontSetBuilder()?;
-            for f in FONTS {
-                set.AddFontFile(&loader.CreateInMemoryFontFileReference(&dw, f.as_ptr() as _, f.len() as u32, None)?)?;
-            }
-            let fonts = dw.CreateFontCollectionFromFontSet(&set.CreateFontSet()?)?;
-            let names = fonts.GetFontFamily(0)?.GetFamilyNames()?;
-            let mut buf = [0u16; 128];
-            names.GetString(0, &mut buf)?;
-            let family = HSTRING::from_wide(&buf[..names.GetStringLength(0)? as usize]);
+            let (fonts, family) = collect(&dw, &loader, &FONTS)?;
             let mut sys = None;
             dw.cast::<IDWriteFactory>()?.GetSystemFontCollection(&mut sys, false)?;
             let has = |n: &HSTRING| sys.as_ref().is_some_and(|c| { let (mut i, mut ok) = (0, BOOL(0)); c.FindFamilyName(n, &mut i, &mut ok).is_ok() && ok.as_bool() });
@@ -198,7 +217,7 @@ impl Gfx {
             let brush = dc.CreateSolidColorBrush(&C(0, 1.).d2d(), None)?;
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let mut g = Gfx {
-                dc, swap, dcomp, _target: target, _visual: visual, dw, fonts, family, latin, brush, wide,
+                dc, swap, dcomp, _target: target, _visual: visual, dw, fonts, family, loader, own: None, latin, brush, wide,
                 layouts: Default::default(), icons: Default::default(), scale, w: 0., h: 0., mirror: Cell::new(None),
             };
             g.bind(pw, ph)?;
@@ -351,7 +370,7 @@ impl Gfx {
         let s = if st.own { crate::lang::tl(s) } else { s };
         if self.mirrored() { st.al = match st.al { Al::Right => Al::Left, Al::Left => Al::Right, c => c }; }
         let plain = crate::lang::en() && !st.brand && !is_arabic(s);
-        let key = (s.to_string(), (st.size * 4.) as i32, st.w, st.al, (width * 2.) as i32, st.lines, st.wide, plain);
+        let key = (s.to_string(), (st.size * 4.) as i32, st.w, st.al, (width * 2.) as i32, st.lines, st.wide, plain, st.mine);
         if let Some(l) = self.layouts.borrow().get(&key) { return Some(l.clone()); }
         // Everything but what the user is typing.
         let fixed = if st.own { crate::subs::tidy(s) } else { s.to_string() };
@@ -359,7 +378,9 @@ impl Gfx {
         let made = unsafe {
             (|| -> Result<_> {
                 let weight = match st.w { W::Medium => DWRITE_FONT_WEIGHT_MEDIUM, W::Bold => DWRITE_FONT_WEIGHT_BOLD, W::Black => DWRITE_FONT_WEIGHT_BLACK };
-                let f = if plain {
+                let f = if let (true, Some((c, n))) = (st.mine, &self.own) {
+                    self.dw.CreateTextFormat(n, c, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, st.size, w!("ar"))?
+                } else if plain {
                     let weight = match st.w { W::Medium => DWRITE_FONT_WEIGHT_NORMAL, W::Bold => DWRITE_FONT_WEIGHT_SEMI_BOLD, W::Black => DWRITE_FONT_WEIGHT_BOLD };
                     self.dw.CreateTextFormat(&self.latin, None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, st.size, w!("en"))?
                 } else { self.dw.CreateTextFormat(&self.family, &self.fonts, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, st.size, w!("ar"))? };

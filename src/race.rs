@@ -1,14 +1,14 @@
 //! Several sources are tried at once; whichever delivers real data first gets played.
-use crate::{app::*, index, env::{HTTP, RT, wake}, player::*};
+use crate::{app::*, index, env::{AppEnv, HTTP, RT, wake}, player::*};
 use std::{collections::VecDeque, sync::{Arc, atomic::{AtomicU8, Ordering::Relaxed}}, time::{Duration, Instant}};
-use stremio_core::types::resource::{Stream, StreamSource};
+use stremio_core::{runtime::Env, types::{addon::{AggrRequest, ResourcePath, ResourceResponse}, resource::{Stream, StreamSource}}};
 
 const RUN: u8 = 0;
 const READY: u8 = 1;
 const DEAD: u8 = 2;
 const HEAD: u64 = 1 << 20;
 
-struct Lane { src: Src, state: Arc<AtomicU8>, task: Option<tokio::task::AbortHandle>, ready_at: Option<Instant>, hot: bool }
+struct Lane { src: Src, state: Arc<AtomicU8>, task: Option<tokio::task::AbortHandle>, ready_at: Option<Instant>, hot: bool, guest: bool }
 pub struct Race { pub video: String, at: Instant, last: Instant, lanes: Vec<Lane> }
 
 pub fn hash_of(s: &Stream) -> Option<String> { match &s.source { StreamSource::Torrent { info_hash, .. } => Some(info_hash.iter().map(|b| format!("{b:02x}")).collect()), _ => None } }
@@ -68,24 +68,85 @@ async fn ahead(url: String, head: Vec<u8>, total: u64, secs: f64) {
     futures::join!(front, far, start);
     if t.elapsed().as_millis() > 100 { eprintln!("the rest came after {} ms", t.elapsed().as_millis()); }
 }
-async fn probe(url: String, create: Option<(String, String)>, secs: f64) -> bool {
+/// Tells `done` whether the source delivers, then goes on collecting. All of it ends with the task it runs in.
+async fn probe(url: String, create: Option<(String, String)>, secs: f64, done: impl FnOnce(bool)) {
     if let Some((to, body)) = create { let _ = HTTP.post(to).header("content-type", "application/json").body(body).timeout(Duration::from_secs(40)).send().await; }
-    let Some(mut r) = grab(&url, 0, HEAD - 1).await else { return false };
+    let Some(mut r) = grab(&url, 0, HEAD - 1).await else { return done(false) };
     let total: u64 = r.headers().get("content-range").and_then(|v| v.to_str().ok()?.rsplit('/').next()?.parse().ok()).unwrap_or(0);
-    let (mut head, mut sent, mut rest) = (vec![], total < 8 * HEAD, None);
-    while let Ok(Some(b)) = r.chunk().await {
-        head.extend_from_slice(&b);
-        if !sent && head.len() >= 16 << 10 { sent = true; rest = Some(tokio::spawn(ahead(url.clone(), head.clone(), total, secs))); }
-        if head.len() as u64 >= HEAD { break }
-    }
-    if head.len() < 100_000 { return false }
+    let mut head = vec![];
+    while head.len() < 16 << 10 && let Ok(Some(b)) = r.chunk().await { head.extend_from_slice(&b); }
+    let first = head.clone();
+    let front = async {
+        while (head.len() as u64) < HEAD && let Ok(Some(b)) = r.chunk().await { head.extend_from_slice(&b); }
+        head.len() >= 100_000
+    };
+    let mut rest = std::pin::pin!(async { if total >= 8 * HEAD && first.len() >= 16 << 10 { ahead(url.clone(), first, total, secs).await } });
+    let mut front = std::pin::pin!(front);
+    let mut over = false;
+    let ok = match futures::future::select(front.as_mut(), rest.as_mut()).await {
+        futures::future::Either::Left((ok, _)) => ok,
+        futures::future::Either::Right(_) => { over = true; front.await }
+    };
+    if !ok { return done(false) }
     // Ready means that the first picture can be shown, not just that something arrived.
     // Not for long, though: the player may well manage with less.
-    if let Some(r) = rest { let _ = tokio::time::timeout(Duration::from_millis(2500), r).await; }
-    true
+    if !over { over = tokio::time::timeout(Duration::from_millis(2500), &mut rest).await.is_ok(); }
+    done(true);
+    if !over { rest.await }
 }
 
+/// Has the server let go of a torrent.
+fn forget(base: &Option<String>, hash: Option<String>) {
+    let (Some(h), Some(b)) = (hash, base.clone()) else { return };
+    RT.spawn(async move { let _ = HTTP.get(format!("{}/{h}/remove", b.trim_end_matches('/'))).timeout(Duration::from_secs(5)).send().await; });
+}
+
+/// A title that is being fetched before anybody opened it.
+pub struct Warm { id: String, hash: Option<String>, task: Option<tokio::task::AbortHandle> }
+
 impl App {
+    /// Starts on the best source of a title from the home page: a film, or the episode that comes next.
+    pub fn warm_title(&mut self, ty: &str, id: &str) {
+        if !self.quick() || self.pl.is_some() || id.starts_with("tmdb:") || self.warms.iter().any(|w| w.id == id) { return }
+        let video = self.cont.iter().find(|c| c.id == id).and_then(|c| c.video.clone()).or_else(|| (ty == "movie").then(|| id.to_string()));
+        let Some(video) = video else { return };
+        let _ = self.server.ensure(self.cfg.torrent);
+        self.warms.push(Warm { id: id.into(), hash: None, task: None });
+        if self.warms.len() > 3 { let w = self.warms.remove(0); self.warm_end(w); }
+        let secs = { let c = self.core.read(); c.ctx.library.items.get(id).filter(|l| ty == "movie" || l.state.video_id.as_deref() == Some(&video)).map_or(0., |l| l.state.time_offset as f64 / 1000. - 3.) };
+        let asks: Vec<_> = { let c = self.core.read(); AggrRequest::AllOfResource(ResourcePath::without_extra("stream", ty, &video)).plan(&c.ctx.profile.addons).into_iter().map(|(_, q)| AppEnv::addon_transport(&q.base).resource(&q.path)).collect() };
+        let id = id.to_string();
+        self.spawn(async move {
+            let got = futures::future::join_all(asks.into_iter().map(|f| tokio::time::timeout(Duration::from_secs(5), f))).await;
+            let v: Vec<Stream> = got.into_iter().filter_map(|r| match r { Ok(Ok(ResourceResponse::Streams { streams })) => Some(streams), _ => None }).flatten().collect();
+            Box::new(move |a: &mut App| a.warm_got(id, v, if secs > 2. { secs } else { 0. }, 0)) as Job
+        });
+    }
+    fn warm_got(&mut self, id: String, v: Vec<Stream>, secs: f64, turn: u8) {
+        if self.pl.is_some() || !self.warms.iter().any(|w| w.id == id) { return }
+        let Some(base) = self.server.url() else {
+            if turn < 20 { self.spawn(async move { tokio::time::sleep(Duration::from_millis(250)).await; Box::new(move |a: &mut App| a.warm_got(id, v, secs, turn + 1)) as Job }); }
+            return;
+        };
+        let last = self.played.get(&id).and_then(|l| l.hash.clone());
+        let rank = |s: &Stream| score(s, self.cfg.quality).0 + if last.is_some() && hash_of(s) == last { 1000. } else { 0. };
+        let Some(mut s) = v.into_iter().max_by(|a, b| rank(a).total_cmp(&rank(b))) else { return };
+        add_trackers(&mut s);
+        let (Some(req), Some(u)) = (create_req(&base, &s), torrent_url(&base, &s)) else { return };
+        eprintln!("warming {id}");
+        let task = RT.spawn(probe(u, Some(req), secs, |_| {})).abort_handle();
+        if let Some(w) = self.warms.iter_mut().find(|w| w.id == id) { (w.hash, w.task) = (hash_of(&s), Some(task)); }
+    }
+    fn warm_end(&self, w: Warm) {
+        if let Some(t) = w.task { t.abort(); }
+        let used = w.hash.is_some() && (self.last_hash == w.hash || self.race.as_ref().is_some_and(|r| r.lanes.iter().any(|l| hash_of(&l.src.stream) == w.hash)) || self.warms.iter().any(|x| x.hash == w.hash));
+        if !used { forget(&self.server.url(), w.hash); }
+    }
+    /// Something plays now: the others make room.
+    pub fn warm_stop(&mut self, s: &Stream) {
+        let h = hash_of(s);
+        for w in std::mem::take(&mut self.warms) { if w.hash.is_none() || w.hash != h { self.warm_end(w); } }
+    }
     /// Sources worth trying, best first: mostly the wanted quality, with a few others in case none of those answers.
     pub fn lineup(&self) -> Vec<Src> {
         let (want, other): (Vec<&Src>, Vec<&Src>) = self.det.srcs.iter().filter(|s| s.playable).partition(|s| s.res == self.cfg.quality);
@@ -103,7 +164,7 @@ impl App {
         add_trackers(&mut s);
         let (StreamSource::Torrent { .. }, Some(b)) = (&s.source, self.server.url()) else { return };
         let (Some((to, body)), Some(u)) = (create_req(&b, &s), torrent_url(&b, &s)) else { return };
-        RT.spawn(probe(u, Some((to, body)), secs));
+        RT.spawn(probe(u, Some((to, body)), secs, |_| {}));
     }
     /// Second at which `video` will resume.
     pub fn resume_secs(&self, video: &str) -> f64 {
@@ -114,7 +175,8 @@ impl App {
         if self.race.as_ref().is_some_and(|r| r.video == video) { return }
         let q: Vec<Src> = q.into_iter().collect();
         // Episodes often share one torrent: its peers stay connected across the change.
-        self.race_stop(q.iter().filter_map(|s| hash_of(&s.stream)).collect());
+        // What was being collected of the other episode ends, though, or it would hold up this one.
+        self.race_stop(q.iter().filter_map(|s| hash_of(&s.stream)).collect(), false);
         let now = Instant::now();
         self.race = Some(Race { video: video.into(), at: now, last: now, lanes: vec![] });
         for s in q { self.race_add(s); }
@@ -127,7 +189,7 @@ impl App {
         if r.lanes.len() < 10 && !r.lanes.iter().any(|l| l.src.stream.source == s.stream.source) {
             // Latecomers take the place their score gives them. The first link stays first: the player is opening it.
             let i = if needs_server(&s.stream) { r.lanes.iter().enumerate().position(|(i, l)| l.src.score < s.score && (i > 0 || needs_server(&l.src.stream))).unwrap_or(r.lanes.len()) } else { r.lanes.len() };
-            r.lanes.insert(i, Lane { src: s, state: Arc::new(AtomicU8::new(RUN)), task: None, ready_at: None, hot: false });
+            r.lanes.insert(i, Lane { src: s, state: Arc::new(AtomicU8::new(RUN)), task: None, ready_at: None, hot: false, guest: false });
         }
     }
     /// This source already delivers.
@@ -139,13 +201,20 @@ impl App {
     pub fn race_hover(&mut self, s: &Src) {
         let Some(h) = hash_of(&s.stream) else { return };
         if self.src_rest.as_ref().is_none_or(|r| r.0 != h) { self.src_rest = Some((h, Instant::now())); return }
-        if self.src_rest.as_ref().is_some_and(|r| r.1.elapsed().as_millis() < 70) { self.animating = true; return }
+        if self.src_rest.as_ref().is_some_and(|r| r.1.elapsed().as_millis() < 150) { self.animating = true; return }
         let Some(r) = self.race.as_mut().filter(|r| Some(&r.video) == self.det.video.as_ref() && self.cfg.ask_src) else { return self.warm_source(s, true) };
         if let Some(l) = r.lanes.iter_mut().find(|l| hash_of(&l.src.stream).as_ref() == Some(&h)) { l.hot = true; return }
+        // One the pointer has moved on from no longer takes a share of the line.
+        let base = self.server.url();
+        r.lanes.retain(|l| {
+            if !l.guest || l.state.load(Relaxed) != RUN { return true }
+            if let Some(t) = &l.task { t.abort(); forget(&base, hash_of(&l.src.stream)); }
+            false
+        });
         if r.lanes.len() > 20 { return }
         let mut s = s.clone();
         add_trackers(&mut s.stream);
-        r.lanes.push(Lane { src: s, state: Arc::new(AtomicU8::new(RUN)), task: None, ready_at: None, hot: true });
+        r.lanes.push(Lane { src: s, state: Arc::new(AtomicU8::new(RUN)), task: None, ready_at: None, hot: true, guest: true });
     }
     pub fn race_tick(&mut self) {
         // The user picks: the likeliest few are kept connected, and whatever the pointer rests on.
@@ -171,8 +240,8 @@ impl App {
                 if l.ready_at.is_none() && l.state.load(Relaxed) == READY { l.ready_at = Some(Instant::now()); eprintln!("race: source {} ready after {} ms", i + 1, r.at.elapsed().as_millis()); }
                 continue;
             }
-            // Five swarms at once; more join only while those stay silent.
-            if !r.lanes[i].hot && (few && r.lanes.iter().filter(|l| l.task.is_some()).count() >= 7 || running >= 5 && r.last.elapsed().as_secs_f32() < 0.8 || running >= 7) { continue }
+            // Four swarms at once; more join only while those stay silent.
+            if !r.lanes[i].hot && (few && r.lanes.iter().filter(|l| l.task.is_some()).count() >= 5 || running >= 4 && r.last.elapsed().as_secs_f32() < 1. || running >= 6) { continue }
             let l = &mut r.lanes[i];
             let (url, create) = match &l.src.stream.source {
                 StreamSource::Torrent { .. } => {
@@ -186,7 +255,7 @@ impl App {
             };
             r.last = Instant::now();
             let state = l.state.clone();
-            l.task = Some(RT.spawn(async move { let ok = probe(url, create, secs).await; state.store(if ok { READY } else { DEAD }, Relaxed); wake(); }).abort_handle());
+            l.task = Some(RT.spawn(probe(url, create, secs, move |ok| { state.store(if ok { READY } else { DEAD }, Relaxed); wake(); })).abort_handle());
         }
     }
     /// The best source that already delivers. A better ranked one gets `grace` ms to catch up.
@@ -219,15 +288,17 @@ impl App {
         self.race.as_ref().filter(|r| r.video == video).is_none_or(|r| r.lanes.iter().all(|l| l.state.load(Relaxed) == DEAD) || r.at.elapsed().as_secs() > 45)
     }
     /// Stops everybody but `keep`, so the whole line goes to what is playing.
-    pub fn race_end(&mut self, keep: Option<&Stream>) { self.race_stop(keep.and_then(hash_of).into_iter().collect()) }
-    fn race_stop(&mut self, keep: Vec<String>) {
+    pub fn race_end(&mut self, keep: Option<&Stream>) { self.race_stop(keep.and_then(hash_of).into_iter().collect(), true) }
+    fn race_stop(&mut self, keep: Vec<String>, same: bool) {
         let Some(r) = self.race.take() else { return };
         for l in r.lanes {
             let Some(t) = l.task else { continue };
             let h = hash_of(&l.src.stream);
-            if h.as_ref().is_some_and(|h| keep.contains(h)) { continue }
+            let kept = h.as_ref().is_some_and(|h| keep.contains(h));
+            if kept && same { continue }
             t.abort();
-            if let (Some(h), Some(b)) = (h, self.server.url()) { RT.spawn(async move { let _ = HTTP.get(format!("{}/{h}/remove", b.trim_end_matches('/'))).timeout(Duration::from_secs(5)).send().await; }); }
+            if kept { continue }
+            forget(&self.server.url(), h);
         }
     }
 }
