@@ -1,11 +1,11 @@
 //! Finds the byte where a given second starts, from an MP4 or MKV file's own index.
 
-fn be(b: &[u8]) -> u64 { b.iter().fold(0, |a, &x| a << 8 | x as u64) }
-fn at(b: &[u8], i: usize, n: usize) -> Option<u64> { b.get(i..i + n).map(be) }
+pub fn be(b: &[u8]) -> u64 { b.iter().fold(0, |a, &x| a << 8 | x as u64) }
+pub fn at(b: &[u8], i: usize, n: usize) -> Option<u64> { b.get(i..i + n).map(be) }
 
 // ---- MP4
 /// Child boxes as (type, contents); a box cut short by the buffer is left out.
-fn boxes(b: &[u8]) -> Vec<(&[u8], &[u8])> {
+pub fn boxes(b: &[u8]) -> Vec<(&[u8], &[u8])> {
     let (mut v, mut i) = (vec![], 0);
     while let (Some(n), Some(ty)) = (at(b, i, 4), b.get(i + 4..i + 8)) {
         let (h, n) = if n == 1 { (16, at(b, i + 8, 8).unwrap_or(0) as usize) } else { (8, n as usize) };
@@ -16,7 +16,7 @@ fn boxes(b: &[u8]) -> Vec<(&[u8], &[u8])> {
     }
     v
 }
-fn child<'a>(b: &'a [u8], path: &[&[u8; 4]]) -> Option<&'a [u8]> { path.iter().try_fold(b, |b, p| boxes(b).into_iter().find(|x| x.0 == &p[..]).map(|x| x.1)) }
+pub fn child<'a>(b: &'a [u8], path: &[&[u8; 4]]) -> Option<&'a [u8]> { path.iter().try_fold(b, |b, p| boxes(b).into_iter().find(|x| x.0 == &p[..]).map(|x| x.1)) }
 fn mp4_seek(moov: &[u8], secs: f64) -> Option<u64> {
     let moov = child(moov, &[b"moov"])?;
     let mdia = boxes(moov).into_iter().filter(|b| b.0 == b"trak").filter_map(|b| child(b.1, &[b"mdia"])).find(|m| child(m, &[b"hdlr"]).is_some_and(|h| h.get(8..12) == Some(b"vide")))?;
@@ -52,7 +52,7 @@ fn mp4_seek(moov: &[u8], secs: f64) -> Option<u64> {
 
 // ---- MKV
 /// Element id, where its contents start, and their length (`None`: runs to the end of its parent).
-fn element(b: &[u8], i: usize) -> Option<(u64, usize, Option<usize>)> {
+pub fn element(b: &[u8], i: usize) -> Option<(u64, usize, Option<usize>)> {
     let n = b.get(i)?.leading_zeros() as usize + 1;
     let id = at(b, i, n)?;
     let j = i + n;
@@ -62,14 +62,14 @@ fn element(b: &[u8], i: usize) -> Option<(u64, usize, Option<usize>)> {
     Some((id, j + m, (v & all != all).then_some((v & all) as usize)))
 }
 /// Complete children inside `b`.
-fn kids(b: &[u8]) -> Vec<(u64, &[u8])> {
+pub fn kids(b: &[u8]) -> Vec<(u64, &[u8])> {
     let (mut v, mut i) = (vec![], 0);
     while let Some((id, s, Some(n))) = element(b, i) { let Some(d) = s.checked_add(n).and_then(|e| b.get(s..e)) else { break }; v.push((id, d)); i = s + n; }
     v
 }
-fn get<'a>(b: &'a [u8], id: u64) -> Option<&'a [u8]> { kids(b).into_iter().find(|k| k.0 == id).map(|k| k.1) }
+pub fn get<'a>(b: &'a [u8], id: u64) -> Option<&'a [u8]> { kids(b).into_iter().find(|k| k.0 == id).map(|k| k.1) }
 /// Start of the segment's contents; every position in the file counts from there.
-fn segment(head: &[u8]) -> Option<usize> {
+pub fn segment(head: &[u8]) -> Option<usize> {
     let (id, s, n) = element(head, 0)?;
     if id != 0x1A45DFA3 { return None }
     let (id, s, _) = element(head, s + n?)?;
@@ -131,6 +131,25 @@ pub fn wanted(head: &[u8], total: u64) -> (u64, Vec<(u64, u64)>) {
     }
     (MB.min(total), far)
 }
+/// Width and height of the picture, from the start of a file or of an MP4's index.
+pub fn picture(b: &[u8]) -> Option<(u32, u32)> {
+    let (w, h) = if let Some(base) = segment(b) {
+        let tracks = get(&b[base..], 0x1654AE6B)?;
+        let v = kids(tracks).into_iter().filter(|k| k.0 == 0xAE).find_map(|k| get(k.1, 0xE0))?;
+        (be(get(v, 0xB0)?), be(get(v, 0xBA)?))
+    } else {
+        // Looked for by name, as the boxes around it are seldom complete here.
+        let i = b.windows(4).enumerate().filter(|x| x.1 == b"stsd").map(|x| x.0)
+            .find(|i| b.get(i + 16..i + 20).is_some_and(|t| [b"avc1", b"avc3", b"hvc1", b"hev1", b"dvh1", b"dvhe", b"av01", b"vp09", b"mp4v"].iter().any(|k| t == &k[..])))?;
+        (at(b, i + 16 + 28, 2)?, at(b, i + 16 + 30, 2)?)
+    };
+    ((64..=16384).contains(&w) && (64..=16384).contains(&h)).then_some((w as u32, h as u32))
+}
+/// The quality a picture of this size counts as. Wide films lack the black bars: 3840x1600 is all there is of a 4K one.
+pub fn class(w: u32, h: u32) -> &'static str {
+    let at = |x, y| w >= x || h >= y;
+    if at(3200, 1800) { "4K" } else if at(2240, 1300) { "1440p" } else if at(1700, 1000) { "1080p" } else if at(1100, 650) { "720p" } else { "480p" }
+}
 /// Full size of the index, told by its first bytes.
 pub fn index_len(b: &[u8]) -> Option<usize> {
     if b.get(4..8)? == b"moov" { return at(b, 0, 4).map(|n| n as usize) }
@@ -159,6 +178,18 @@ mod tests {
         assert_eq!(seek(&head, &moov, 0.), Some(1000));
         assert_eq!(index_len(&moov), Some(moov.len()));
         assert_eq!(seek(&head, &moov, 9.), Some(4100));
+    }
+    #[test]
+    fn picture_size() {
+        let vid = el(&[0xE0], &[el(&[0xB0], &[0x0F, 0x00]), el(&[0xBA], &[0x06, 0x40])].concat());
+        let tracks = el(&[0x16, 0x54, 0xAE, 0x6B], &[el(&[0xAE], &[0x83, 0x81, 2]), el(&[0xAE], &vid)].concat());
+        let mkv = [el(&[0x1A, 0x45, 0xDF, 0xA3], &[]), vec![0x18, 0x53, 0x80, 0x67, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF], tracks].concat();
+        assert_eq!(picture(&mkv), Some((3840, 1600)));
+        let entry = [vec![0; 24], vec![0x07, 0x80, 0x03, 0x20], vec![0; 50]].concat();
+        let mp4 = [bx(b"ftyp", b"isom"), bx(b"stsd", &[w(&[0, 1]), bx(b"mp4a", &[0; 40])].concat()), bx(b"stsd", &[w(&[0, 1]), bx(b"hvc1", &entry)].concat())].concat();
+        assert_eq!(picture(&mp4), Some((1920, 800)));
+        assert_eq!(picture(b"whatever"), None);
+        assert_eq!([class(3840, 1600), class(1920, 800), class(1440, 1080), class(1280, 536), class(720, 480)], ["4K", "1080p", "1080p", "720p", "480p"]);
     }
     #[test]
     fn before_the_first_picture() {

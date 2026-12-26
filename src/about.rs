@@ -85,11 +85,22 @@ impl App {
         let mut x = right;
         // Without a quality its own name says the most.
         let name = s.title.lines().next().unwrap_or("").to_string();
-        let big: &str = if i.res.is_empty() { &name } else { i.res };
-        let st = t(if i.res.is_empty() { 15. } else { 21. }, W::Black, HI).mid();
+        // What the file itself says goes before what its name claims.
+        let real = self.race_size(s);
+        let res = real.map_or(i.res, |(w, h)| crate::index::class(w, h));
+        let big: &str = if res.is_empty() { &name } else { res };
+        let st = t(if res.is_empty() { 15. } else { 21. }, W::Black, HI).mid();
         let w = self.g.measure(big, 260., st).0 + 2.;
         self.g.text(big, r(x - w, a.y + 8., w, 30.), st);
         x -= w + 10.;
+        if let Some((w, h)) = real {
+            let (text, st) = (format!("{w}×{h}"), t(12.5, W::Bold, ONA).center().mid().verbatim());
+            let w = self.g.measure(&text, 140., st).0 + 16.;
+            let b = r(x - w, a.y + 12., w, 23.);
+            self.g.fill(b, 7., ACC);
+            self.g.text(&text, b, st);
+            x -= w + 6.;
+        }
         for tag in &i.tags {
             let st = t(12.5, W::Bold, if *tag == "CAM" { raw(0xff8a80) } else { HI }).center().mid().verbatim();
             let w = self.g.measure(tag, 120., st).0 + 16.;

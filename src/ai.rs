@@ -24,6 +24,19 @@ fn groups(v: &[Cue]) -> Vec<Vec<usize>> {
 /// Two people speaking, one on each line.
 fn talk(s: &str) -> bool { s.lines().count() > 1 && s.lines().skip(1).any(|l| l.trim_start().starts_with(['-', '–', '—'])) }
 fn flat(s: &str) -> String { if talk(s) { s.into() } else { s.split_whitespace().collect::<Vec<_>>().join(" ") } }
+/// C.I.A. becomes CIA: its dots would be taken for the ends of sentences.
+fn short(s: &str) -> String {
+    let c: Vec<char> = s.chars().collect();
+    let letter = |i: usize| c.get(i).is_some_and(|x| x.is_ascii_uppercase()) && c.get(i + 1) == Some(&'.');
+    let (mut out, mut i) = (String::new(), 0);
+    while i < c.len() {
+        if letter(i) && letter(i + 2) && !(i > 0 && c[i - 1].is_alphanumeric()) {
+            while letter(i) { out.push(c[i]); i += 2; }
+            if i == c.len() { out.push('.'); }
+        } else { out.push(c[i]); i += 1; }
+    }
+    out
+}
 /// Shares a sentence out over the lines it came from, by their length.
 fn share(s: &str, lens: &[usize]) -> Vec<String> {
     if lens.len() == 1 { return vec![s.into()] }
@@ -41,7 +54,7 @@ fn share(s: &str, lens: &[usize]) -> Vec<String> {
 }
 async fn translate(v: &[Cue]) -> Option<Vec<Cue>> {
     let g = groups(v);
-    let body = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(g.iter().map(|g| ("q", g.iter().map(|i| flat(&v[*i].text)).collect::<Vec<_>>().join(" ")))).finish();
+    let body = url::form_urlencoded::Serializer::new(String::new()).extend_pairs(g.iter().map(|g| ("q", short(&g.iter().map(|i| flat(&v[*i].text)).collect::<Vec<_>>().join(" "))))).finish();
     let mut said: Option<Vec<String>> = None;
     for client in ["gtx", "dict-chrome-ex"] {
         let to = format!("https://translate.googleapis.com/translate_a/t?client={client}&sl=en&tl=ar&format=text");
@@ -114,7 +127,8 @@ impl App {
         let (Some(m), Some(p)) = (&self.mpv, &mut self.pl) else { return };
         m.set("sub-visibility", "no");
         m.set("sid", &id.to_string());
-        let key = format!("{MARK}{}:{id}", p.want.as_deref().unwrap_or(""));
+        // Another file of the same episode has other times.
+        let key = format!("{MARK}{}:{}:{id}", p.want.as_deref().unwrap_or(""), p.current().unwrap_or_default());
         (p.native, p.sub_done) = (false, true);
         p.own = Some((key.clone(), "ara".into()));
         p.cue.clear();
@@ -122,12 +136,23 @@ impl App {
         self.cues.entry(key.clone()).or_insert_with(|| Some(Rc::new(vec![])));
         let on = Arc::new(Mutex::new(true));
         p.ai = Some(Ai { on: on.clone(), key: key.clone(), todo: vec![], since: Instant::now(), busy: 0, wait: None, fails: 0, deep: vec![], deep_at: Instant::now(), deep_busy: false, told: false });
+        if !self.read_sub(id, key) { self.ai_ask_engine(); }
+    }
+    /// For files whose index does not list the lines: the engine is walked through them ahead of the picture.
+    pub fn ai_ask_engine(&mut self) {
+        let (Some(m), Some(ai)) = (&self.mpv, self.pl.as_ref().and_then(|p| p.ai.as_ref())) else { return };
+        let (on, key) = (ai.on.clone(), ai.key.clone());
         let tx = self.tx.clone();
-        m.read_ahead(on, move |c| { let key = key.clone(); let _ = tx.send(Box::new(move |a: &mut App| a.ai_read(&key, c))); crate::env::wake(); });
+        m.read_ahead(on, move |c| { let key = key.clone(); let _ = tx.send(Box::new(move |a: &mut App| a.ai_lines(&key, vec![c]))); crate::env::wake(); });
     }
     pub fn ai_stop(&mut self) {
         let Some(p) = &mut self.pl else { return };
+        if p.ai.is_some() { p.reader = None; }
         if p.ai.take().is_some() && let Some(m) = &self.mpv { m.set("sub-delay", &p.sub_delay.to_string()); }
+    }
+    pub fn ai_lines(&mut self, key: &str, v: Vec<Cue>) {
+        for c in v { if !c.text.trim().is_empty() { self.ai_read(key, c); } }
+        self.tick_ai();
     }
     fn ai_read(&mut self, key: &str, c: Cue) {
         let known = self.cues.get(key).and_then(|v| v.as_ref()).is_some_and(|v| v.iter().any(|x| (x.at - c.at).abs() < 0.02));
@@ -135,7 +160,6 @@ impl App {
         if ai.todo.is_empty() { ai.since = Instant::now(); }
         if !self.cfg.ai_key.is_empty() { ai.deep.push(c.clone()); }
         ai.todo.push(c);
-        self.tick_ai();
     }
     /// Sends what has been read in small bundles, the lines due next before the others.
     pub fn tick_ai(&mut self) {
@@ -144,7 +168,9 @@ impl App {
         let (time, Some(ai)) = (p.time, &mut p.ai) else { return };
         if ai.todo.is_empty() || ai.busy >= 3 || ai.wait.is_some_and(|w| w > Instant::now()) || (ai.todo.len() < 25 && ai.since.elapsed().as_millis() < 200) { return }
         ai.todo.sort_by(|a, b| (a.at < time - 6.).cmp(&(b.at < time - 6.)).then(a.at.total_cmp(&b.at)));
-        let n = ai.todo.len().min(30);
+        // A sentence is not cut in two between bundles.
+        let mut n = 0;
+        for g in groups(&ai.todo[..ai.todo.len().min(40)]) { if n >= 30 { break } n += g.len(); }
         let v: Vec<Cue> = ai.todo.drain(..n).collect();
         ai.busy += 1;
         ai.since = Instant::now();
@@ -249,6 +275,7 @@ mod tests {
         assert_eq!(groups(&v), vec![vec![0, 1], vec![2], vec![3], vec![4], vec![5]]);
         assert_eq!(flat("Hi\nthere"), "Hi there");
         assert_eq!(flat("- Hi\n- Yo"), "- Hi\n- Yo");
+        assert_eq!(short("What C.I.A. is? A U.S. man, J. Smith of the F.B.I."), "What CIA is? A US man, J. Smith of the FBI.");
         assert_eq!(share("a b c d", &[10, 30]), ["a", "b c d"]);
         assert_eq!(share("a b", &[1, 90]), ["a", "b"]);
         assert_eq!(share("a", &[5, 5]), ["a", "a"]);

@@ -34,7 +34,7 @@ fn stamp(s: &str) -> Option<f64> {
     Some(t)
 }
 /// Drops markup such as <i> and {\an8}.
-fn plain(s: &str) -> String {
+pub fn plain(s: &str) -> String {
     let (mut o, mut skip) = (String::new(), None);
     for c in s.chars() {
         match (skip, c) { (None, '<') => skip = Some('>'), (None, '{') => skip = Some('}'), (Some(e), c) if c == e => skip = None, (None, c) => o.push(c), _ => {} }
@@ -371,9 +371,12 @@ impl App {
     /// Picks the line that belongs to this moment. True when it changed.
     pub fn own_cue(&mut self) -> bool {
         let Some(p) = &mut self.pl else { return false };
-        let Some(o) = &p.own else { return false };
-        let s = self.cues.get(&o.0).and_then(|c| c.as_ref()).map(|c| line_at(c, p.time - p.sub_delay)).unwrap_or_default();
+        let t = p.seek_to.unwrap_or(p.time) - p.sub_delay;
+        let s = if let Some(o) = &p.own { self.cues.get(&o.0).and_then(|c| c.as_ref()).map(|c| line_at(c, t)).unwrap_or_default() }
+            // An embedded one: by the times in the file, or what the engine says while a line is still on its way.
+            else if let Some(r) = p.reader.as_ref().filter(|r| r.ok) { if r.misses(t) { p.raw.clone() } else { line_at(&r.lines, t) } } else { return false };
         if s == p.cue { return false }
+        if std::env::var_os("RUSTEMIO_TEST").is_some() { eprintln!("shown  {:.2} {s:?}", p.time); }
         p.cue = s;
         self.dirty = true;
         true

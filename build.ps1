@@ -21,8 +21,13 @@ Copy-Item assets\rustemio.ico dist -Force
 New-Item -ItemType Directory -Force engine, dist\engine | Out-Null
 foreach ($n in 'libmpv-2.dll', 'stremio-runtime.exe', 'server.js') {
   if (-not (Test-Path "engine\$n")) { Copy-Item "$env:LOCALAPPDATA\Programs\Stremio\$n" engine }
+  # The installer packs it from here too.
+  if ($n -eq 'server.js') {
+    if (-not (Test-Path engine\server.orig.js)) { Copy-Item engine\server.js engine\server.orig.js }
+    node tools\patch-engine.js engine\server.orig.js engine\server.js; if ($LASTEXITCODE) { throw 'server.js could not be patched' }
+  }
   $to = Get-Item "dist\engine\$n" -ErrorAction SilentlyContinue
-  if (-not $to -or $to.Length -ne (Get-Item "engine\$n").Length) { Copy-Item "engine\$n" dist\engine -Force }
+  if (-not $to -or $n -eq 'server.js' -or $to.Length -ne (Get-Item "engine\$n").Length) { Copy-Item "engine\$n" dist\engine -Force }
 }
 & setup\make.ps1
 "Done: $PSScriptRoot\dist\rustemio.exe"

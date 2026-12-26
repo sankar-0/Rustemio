@@ -435,6 +435,8 @@ impl App {
         let spin = if qs.len() > 1 { sel.right() + 22. } else { p.x + 34. };
         if self.det.pending > 0 { self.g.spinner(spin, p.y + 32., 10., self.t0.elapsed().as_secs_f32()); self.animating = true; }
         let srcs: Vec<Src> = self.det.srcs.iter().filter(|s| only == 0 || id(s.res) == only).cloned().collect();
+        let srcs = if self.cfg.by_speed { self.by_speed(srcs, only) } else { srcs };
+        self.src_over = None;
         if srcs.is_empty() {
             if self.det.pending == 0 && self.det.ready {
                 self.g.text("ما فيه مصادر لهذا العنوان", r(p.x + 24., p.y + p.h * 0.35, p.w - 48., 36.), t(20., W::Black, HI).center());
@@ -449,17 +451,28 @@ impl App {
         let off = self.scroll("src", area, hs.iter().map(|h| h + 8.).sum::<f32>(), false);
         self.clip(area);
         let mut y = area.y - off;
+        if !playing {
+            let mut top = y;
+            let seen: Vec<Src> = srcs.iter().zip(&hs).filter(|x| { let at = top; top += x.1 + 8.; at + x.1 > area.y && at < area.bottom() }).map(|x| x.0.clone()).collect();
+            self.race_seen(seen);
+        }
         for (i, (s, sh)) in srcs.iter().zip(&hs).enumerate() {
             let a = r(area.x, y, area.w, *sh);
             y += sh + 8.;
             if a.bottom() < area.y || a.y > area.bottom() { continue }
             let now = self.pl.as_ref().is_some_and(|p| p.plays(s));
-            let hv = self.hov(a);
+            let hv = self.hov(a) && area.has(self.mouse);
+            if hv { self.src_over = Some((i, s.stream.source.clone())); }
             self.g.fill(a, 12., C(0xffffff, if hv || now { 0.13 } else { 0.05 }));
             let tidy = self.cfg.src_tidy;
             if tidy { self.about_row(s, a, hv); } else { self.g.text(&s.title, r(a.x + 16., a.y + 8., a.w - 150., 24.), t(15., W::Bold, HI).left().body()); }
             let ready = !now && !playing && self.race_ready(s);
-            if now || ready || (i == 0 && s.playable && !playing) {
+            let busy = !now && !ready && !playing && self.race_busy(s);
+            if busy {
+                let b = r(if tidy { a.x + 12. } else { a.right() - 92. }, a.y + 10., 80., 24.);
+                self.g.fill(b, 12., C(0xffffff, 0.12));
+                self.g.text("يتجهز…", b, t(12.5, W::Bold, MUTED).center().mid());
+            } else if now || ready || (i == 0 && s.playable && !playing && !self.cfg.by_speed) {
                 let b = r(if tidy { a.x + 12. } else { a.right() - 92. }, a.y + 10., 80., 24.);
                 self.g.fill(b, 12., ACC);
                 self.g.text(if now { "يعمل الآن" } else if ready { "جاهز" } else if only == 0 && s.res == self.cfg.quality { "الأنسب" } else { "الأسرع" }, b, t(12.5, W::Black, ONA).center().mid());
@@ -858,6 +871,7 @@ impl App {
                 self.action(&mut y, "مجلد البيانات", "إعداداتك ومكتبتك والملفات المؤقتة", "", "افتح", |_| crate::open_folder(&crate::env::DATA));
             }
             9 => {
+                self.on_off(&mut y, "المصادر الأسرع أولًا", "من الأسرع للأبطأ: الجاهز بسرعته المقاسة، وبعده الأكثر مشاركين. طفّها ويصير الترتيب حسب الجودة", c.by_speed, |a, v| { a.cfg.by_speed = v; a.sorted = None; a.save_cfg(); });
                 self.on_off(&mut y, "ترتيب معلومات المصادر", "الجودة والمشاركين والحجم والصوت واللغات بأيقونات، بدل نص الإضافة", c.src_tidy, |a, v| { a.cfg.src_tidy = v; a.save_cfg(); });
                 self.on_off(&mut y, "فاجئني", "زر في صفحة استكشف يفتح لك عمل عشوائي", c.lucky, |a, v| { a.cfg.lucky = v; a.save_cfg(); });
                 self.on_off(&mut y, "المنصات", "صف نتفليكس وديزني وغيرها في الرئيسية", c.services, |a, v| { a.cfg.services = v; a.save_cfg(); });

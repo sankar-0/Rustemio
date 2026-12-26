@@ -5,7 +5,7 @@ use std::{
     os::windows::{io::AsRawHandle, process::CommandExt},
     path::PathBuf,
     process::{Child, Command, Stdio},
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, atomic::{AtomicBool, Ordering::Relaxed}},
     time::Instant,
 };
 use windows::Win32::{Foundation::HANDLE, System::JobObjects::*};
@@ -21,6 +21,8 @@ pub struct Server {
     child: Option<Child>,
     url: Arc<Mutex<Option<String>>>,
     pub last_used: Option<Instant>,
+    /// Set once the running one ends on its own.
+    ended: Arc<AtomicBool>,
 }
 
 impl Server {
@@ -47,7 +49,7 @@ impl Server {
             .arg(js)
             .env("APPDATA", &home).env("LOCALAPPDATA", &home)
             .env("CASTING_DISABLED", "1").env("NO_HTTPS_SERVER", "1")
-            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null())
+            .stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped())
             .creation_flags(0x0800_0000)
             .spawn().map_err(|e| e.to_string())?;
         unsafe { // The child dies with us, even after a crash.
@@ -59,6 +61,20 @@ impl Server {
             }
         }
         let out = child.stdout.take().unwrap();
+        let err = child.stderr.take().unwrap();
+        // A new flag for each, so that one stopped on purpose is not taken for a crash of the next.
+        self.ended = Default::default();
+        let ended = self.ended.clone();
+        // Its last words are kept: they are all there is to tell why it ended.
+        std::thread::spawn(move || {
+            let mut last = std::collections::VecDeque::new();
+            for line in BufReader::new(err).lines().map_while(Result::ok) { if last.len() > 30 { last.pop_front(); } last.push_back(line.chars().take(300).collect::<String>()); }
+            if ended.swap(true, Relaxed) { return }
+            eprintln!("the server ended by itself");
+            let text = format!("{}\n{}\n", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), Vec::from(last).join("\n"));
+            let _ = std::fs::write(DATA.join("engine.log"), text);
+            wake();
+        });
         let url = self.url.clone();
         let cache = self.cache_gb as u64 * (1 << 30);
         std::thread::spawn(move || {
@@ -83,7 +99,10 @@ impl Server {
         self.child = Some(child);
         Ok(())
     }
+    /// It ended without being told to.
+    pub fn crashed(&self) -> bool { self.child.is_some() && self.ended.load(Relaxed) }
     pub fn stop(&mut self) {
+        self.ended.store(true, Relaxed);
         if let Some(mut c) = self.child.take() {
             let _ = c.kill();
             let _ = c.wait();

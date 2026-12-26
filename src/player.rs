@@ -13,7 +13,9 @@ pub enum Phase { Find, Server, Url, Open, Playing, Failed(String) }
 #[derive(PartialEq, Clone, Copy)]
 pub enum Menu { None, Subs, Audio, Speed, Sources }
 #[derive(Clone, Default, Debug)]
-pub struct Track { pub id: i64, pub kind: String, pub lang: String, pub title: String, pub on: bool, pub ext: Option<String>, pub codec: String, pub forced: bool }
+pub struct Track { pub id: i64, pub kind: String, pub lang: String, pub title: String, pub on: bool, pub ext: Option<String>, pub codec: String, pub forced: bool,
+    /// Its number in the file.
+    pub src: i64 }
 /// An episode opened ahead of the click: paused on its first frame in the hidden video window.
 pub struct Pre { video: String, src: Src, queue: VecDeque<Src>, url: Option<String>, start: f64, evs: Vec<Ev>, dead: bool, at: Instant }
 struct Sub { lang: String, code: String, label: String, source: String, on: bool, id: Option<i64>, url: String, rank: usize }
@@ -22,8 +24,8 @@ pub struct Pl {
     pub phase: Phase, pub visible: bool, pub title: String, pub sub: String, pub bg: Option<String>, pub logo: Option<String>,
     pub want: Option<String>, any: bool, cur: Option<Src>, queue: VecDeque<Src>, tried: Vec<Stream>, manual: bool,
     pub since: Instant, begun: Instant,
-    pub time: f64, dur: f64, cache: f64, pub paused: bool, buffering: bool, muted: bool, pub tracks: Vec<Track>, speed: f64, scale: u8, pub sub_delay: f64,
-    pub menu: Menu, moved: Instant, sent: Instant, pub sub_done: bool, sub_lang: Option<String>, next_closed: bool, resume: f64, height: String, seek_to: Option<f64>,
+    pub time: f64, dur: f64, pub cache: f64, pub paused: bool, buffering: bool, muted: bool, pub tracks: Vec<Track>, speed: f64, scale: u8, pub sub_delay: f64,
+    pub menu: Menu, moved: Instant, sent: Instant, pub sub_done: bool, sub_lang: Option<String>, next_closed: bool, resume: f64, height: String, pub seek_to: Option<f64>,
     /// Subtitle line on screen, lines seen so far, and the moment the user marked as "heard".
     pub cue: String, pub seen: Vec<Cue>, pub mark: Option<f64>, pub sub_tab: u8, pub native: bool,
     segs: Segs, chapters: Segs, zone: u8, lead: f64, skipped: u8, ahead: bool, jumped: bool,
@@ -37,6 +39,10 @@ pub struct Pl {
     pub own: Option<(String, String)>,
     /// The embedded English subtitle is being turned into Arabic; `own` then stands for the result.
     pub ai: Option<crate::ai::Ai>,
+    /// The embedded subtitle, read from the file itself, and what the engine shows of it.
+    pub reader: Option<crate::reader::Reader>, pub raw: String,
+    /// When the user asked for this title; stays when the source changes before the first picture.
+    clicked: Instant,
     /// The file that the sync tab will need has been asked for.
     sub_warm: bool,
     /// Held on the first picture until the user has picked a subtitle.
@@ -198,7 +204,7 @@ impl App {
         Pl { phase: Phase::Find, visible: false, title, sub: String::new(), bg: None, logo: None, want: None, any: false, cur: None, queue: VecDeque::new(), tried: vec![], manual: false,
             since: now, begun: now, time: 0., dur: 0., cache: 0., paused: false, buffering: false, muted: false, tracks: vec![], speed: self.pl.as_ref().map_or(self.cfg.speed, |p| p.speed), scale: self.pl.as_ref().map_or(self.cfg.fit, |p| p.scale), sub_delay: 0.,
             menu: Menu::None, moved: now, sent: now, sub_done: false, sub_lang: None, next_closed: false, resume: 0., height: String::new(), seek_to: None,
-            was_ready: false, stall: now, stalls: 0, jumped_at: now, cue: String::new(), seen: vec![], mark: None, sub_tab: 0, native: false, segs: Segs::default(), chapters: Segs::default(), zone: 0, lead: 0., skipped: 0, ahead: false, jumped: false, early: false, own: None, ai: None, sub_warm: false, asking: false, panel: false, seasons: false, flow: None, flow_at: now, noted: false, placed: (-1., -1.), heard: false, at: 0., peers: 0, again: 0, again_at: None }
+            was_ready: false, stall: now, stalls: 0, jumped_at: now, cue: String::new(), seen: vec![], mark: None, sub_tab: 0, native: false, segs: Segs::default(), chapters: Segs::default(), zone: 0, lead: 0., skipped: 0, ahead: false, jumped: false, early: false, own: None, ai: None, reader: None, raw: String::new(), clicked: now, sub_warm: false, asking: false, panel: false, seasons: false, flow: None, flow_at: now, noted: false, placed: (-1., -1.), heard: false, at: 0., peers: 0, again: 0, again_at: None }
     }
     /// Sound languages to look for, the wanted one first: the setting, or else the title's own.
     fn sound(&self) -> String {
@@ -234,12 +240,13 @@ impl App {
     pub fn change_src(&mut self, s: Src) {
         let Some(p) = &self.pl else { return };
         if p.plays(&s) { return self.menu(Menu::None) }
-        let (at, want) = (p.place(), p.want.clone());
+        let (at, want, clicked) = (p.place(), p.want.clone(), (!p.visible).then_some(p.clicked));
         self.core.send_to(CoreField::Player, Action::Unload);
         if let Some(m) = &self.mpv { m.cmd(&["stop"]); }
         crate::show_video(self, false);
         self.pre = None;
         self.play_from(s, want, at);
+        if let (Some(p), Some(c)) = (&mut self.pl, clicked) { p.clicked = c; }
     }
     /// Subtitle track made of pictures instead of letters, as discs have them.
     fn picture_sub(&self) -> Option<&Track> { self.pl.as_ref()?.tracks.iter().find(|t| t.kind == "sub" && t.on && is_picture(&t.codec)) }
@@ -299,7 +306,10 @@ impl App {
         self.warm_mpv();
         self.dirty = true;
     }
-    pub fn play_src(&mut self, s: Src) { let v = self.det.video.clone(); self.play_from(s, v, 0.) }
+    pub fn play_src(&mut self, s: Src) {
+        if s.res > 0 && self.cfg.picked != s.res { self.cfg.picked = s.res; self.save_cfg(); }
+        let v = self.det.video.clone(); self.play_from(s, v, 0.)
+    }
     /// Plays one source, from second `at` or from where the title was left.
     fn play_from(&mut self, mut s: Src, video: Option<String>, at: f64) {
         if self.race.as_ref().is_some_and(|r| Some(&r.video) == video.as_ref()) { self.race_park(Some(&s.stream), Some(s.res)); } else { self.race_end(Some(&s.stream)); }
@@ -479,11 +489,24 @@ impl App {
         (p.cue, p.seen, p.sub_delay) = (String::new(), vec![], 0.);
         (p.own, p.sub_warm, p.asking) = (None, false, false);
         p.ai = None;
+        p.reader = None;
+        p.raw.clear();
         (p.flow, p.flow_at) = (None, Instant::now());
         p.lead = self.core.read().ctx.profile.settings.next_video_notification_duration as f64 / 1000.;
         p.tracks.clear();
         if let Some(m) = &self.mpv { m.set("cache-pause-wait", "1"); m.set("sub-delay", "0"); m.set("sub-visibility", "no"); m.set("speed", &speed.to_string()); }
         self.fit(fit);
+    }
+    /// Opens the same source again where it stood.
+    pub fn reopen(&mut self) {
+        let Some(p) = &mut self.pl else { return };
+        if !p.cur.as_ref().is_some_and(|c| needs_server(&c.stream)) || matches!(p.phase, Phase::Find | Phase::Failed(_)) { return }
+        if p.visible && p.time > 3. { p.at = p.time; }
+        (p.visible, p.phase, p.again_at) = (false, Phase::Url, Some(Instant::now()));
+        self.core.send_to(CoreField::Player, Action::Unload);
+        if let Some(m) = &self.mpv { m.cmd(&["stop"]); }
+        crate::show_video(self, false);
+        self.dirty = true;
     }
     fn load_core_player(&mut self) {
         let Some(p) = &mut self.pl else { return };
@@ -608,7 +631,7 @@ impl App {
         }
         if let Some(t) = p.again_at {
             // The core needs a moment to let go of the last attempt.
-            if t.elapsed().as_millis() < 1500 { return }
+            if t.elapsed().as_millis() < if p.again > 0 { 1500 } else { 300 } { return }
             p.again_at = None;
             if let Some(s) = p.cur.clone() { self.begin(s); }
             return;
@@ -727,7 +750,7 @@ impl App {
                 let big = self.cfg.quality >= 2160 && p.cur.as_ref().is_some_and(|c| c.res >= 2160);
                 let turn = p.tried.len().clamp(1, 3) as u128;
                 let limit = match (behind, slow) { (true, true) => 2500 * turn, (true, false) => 6500 * turn, _ if link => 9000, _ => 15000 } * if big { 2 } else { 1 };
-                if !link && p.flow_at.elapsed().as_millis() > 600 && let (Some(b), Some(h)) = (self.server.url(), p.cur.as_ref().and_then(|c| crate::race::hash_of(&c.stream))) {
+                if !link && p.flow_at.elapsed().as_millis() > 280 && let (Some(b), Some(h)) = (self.server.url(), p.cur.as_ref().and_then(|c| crate::race::hash_of(&c.stream))) {
                     p.flow_at = Instant::now();
                     crate::race::ask_flow(b, h, self.tx.clone());
                 }
@@ -743,6 +766,7 @@ impl App {
                 }
                 if (p.buffering || p.seek_to.is_some()) && p.flow_at.elapsed().as_millis() > 600 && let (Some(b), Some(h)) = (self.server.url(), p.current()) { p.flow_at = Instant::now(); crate::race::ask_flow(b, h, self.tx.clone()); }
                 self.auto_subs();
+                self.tick_reader();
                 self.tick_ai();
             }
             Phase::Failed(_) => {}
@@ -839,17 +863,19 @@ impl App {
                 "sub-text" if p.own.is_some() => redraw = false,
                 "sub-text" => {
                     let v = crate::subs::tidy_cue(&v);
+                    p.raw = v.clone();
+                    if !v.trim().is_empty() && std::env::var_os("RUSTEMIO_TEST").is_some() && let Some(r) = &p.reader { eprintln!("engine {:.2} {:?}, {:?} from the file's", p.time, v, r.off(&v, p.time)); }
                     if !v.trim().is_empty() && p.cue != v {
                         let at = p.time - p.sub_delay;
                         if !p.seen.iter().any(|c| c.text == v && (c.at - at).abs() < 6.) { let i = p.seen.partition_point(|c| c.at < at); p.seen.insert(i, Cue { at, end: at + 4., text: v.clone() }); }
                     }
-                    if p.cue != v { p.cue = v; redraw = true; }
+                    if p.reader.as_ref().is_none_or(|r| !r.ok) && p.cue != v { p.cue = v; redraw = true; }
                 }
                 "chapter-list" => { p.chapters = crate::skip::chapters(&v); p.segs = p.chapters.clone().or(p.segs.clone()); }
                 "track-list" => {
                     let j: serde_json::Value = serde_json::from_str(&v).unwrap_or_default();
                     let g = |t: &serde_json::Value, k: &str| t[k].as_str().unwrap_or("").to_string();
-                    p.tracks = j.as_array().into_iter().flatten().map(|t| Track { id: t["id"].as_i64().unwrap_or(0), kind: g(t, "type"), lang: g(t, "lang"), title: g(t, "title"), on: t["selected"] == true, ext: (t["external"] == true).then(|| g(t, "external-filename")), codec: g(t, "codec"), forced: t["forced"] == true }).collect();
+                    p.tracks = j.as_array().into_iter().flatten().map(|t| Track { id: t["id"].as_i64().unwrap_or(0), kind: g(t, "type"), lang: g(t, "lang"), title: g(t, "title"), on: t["selected"] == true, ext: (t["external"] == true).then(|| g(t, "external-filename")), codec: g(t, "codec"), forced: t["forced"] == true, src: t["src-id"].as_i64().unwrap_or(-1) }).collect();
                     // Picture subtitles, and styled ones when asked for, stay with mpv.
                     let ass = self.core.read().ctx.profile.settings.ass_subtitles_styling;
                     let native = p.ai.is_none() && p.tracks.iter().any(|t| t.kind == "sub" && t.on && (is_picture(&t.codec) || (ass && t.codec == "ass")));
@@ -866,7 +892,7 @@ impl App {
                     p.visible = true;
                     p.moved = Instant::now();
                     eprintln!("first frame after {} ms", p.begun.elapsed().as_millis());
-                    note = Some(format!("first picture {} ms, prepared {}, sources tried {}, {}p, seeds {:?}", p.begun.elapsed().as_millis(), p.early || p.was_ready, p.tried.len(), p.cur.as_ref().map_or(0, |c| c.res), p.cur.as_ref().and_then(|c| crate::about::about(&c.stream).seeds)));
+                    note = Some(format!("picture {} ms after the click, {} ms after opening, prepared {}, sources tried {}, {}p, seeds {:?}", p.clicked.elapsed().as_millis(), p.begun.elapsed().as_millis(), p.early || p.was_ready, p.tried.len(), p.cur.as_ref().map_or(0, |c| c.res), p.cur.as_ref().and_then(|c| crate::about::about(&c.stream).seeds)));
                     first = Some((p.cur.as_ref().map(|c| c.stream.clone()), p.want.clone()));
                 }
                 redraw = true;

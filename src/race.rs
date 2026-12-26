@@ -10,11 +10,19 @@ const HEAD: u64 = 1 << 20;
 
 struct Lane { src: Src, state: Arc<AtomicU8>, task: Option<tokio::task::AbortHandle>, ready_at: Option<Instant>, hot: bool, guest: bool,
     /// Bytes a second it came in with, 0 while unknown.
-    speed: Arc<AtomicU64> }
+    speed: Arc<AtomicU64>,
+    /// Width and height the file itself gives, in the upper and lower half; 0 while unknown.
+    size: Arc<AtomicU64> }
 pub struct Race { pub video: String, at: Instant, last: Instant, lanes: Vec<Lane>,
     /// Second the film stands at, for sources that are to take over in the middle.
-    secs: Option<f64>, heated: bool }
+    secs: Option<f64>, heated: bool, sized: usize }
 
+/// Place in the list, the highest first: what stands ready, by the speed it came in with; what already sends something
+/// (`coming`) or was watched last, so that it lies on the disk; then links and the rest by how
+/// many share them; last what was tried in vain.
+fn swift(state: Option<u8>, speed: u64, link: bool, seeds: u32, coming: bool) -> (u8, u64) {
+    match state { Some(READY) => (4, speed), Some(DEAD) => (0, seeds as u64), _ if coming => (3, seeds as u64), _ if link => (2, 0), _ => (1, seeds as u64) }
+}
 /// Torrent the video engine reads from, and whether it is being watched rather than prepared.
 static USE: Mutex<(String, bool)> = Mutex::new((String::new(), false));
 /// The server goes on to fetch the whole film once any part was asked for. Told a limit, it stops there and only keeps the peers.
@@ -101,15 +109,16 @@ async fn ahead(url: String, head: Vec<u8>, total: u64, secs: f64) {
     if t.elapsed().as_millis() > 100 { eprintln!("the rest came after {} ms", t.elapsed().as_millis()); }
 }
 /// Tells `done` whether the source delivers, then goes on collecting. All of it ends with the task it runs in.
-async fn probe(url: String, create: Option<(String, String)>, secs: f64, speed: Arc<AtomicU64>, done: impl FnOnce(bool)) {
+async fn probe(url: String, create: Option<(String, String)>, secs: f64, speed: Arc<AtomicU64>, size: Arc<AtomicU64>, done: impl FnOnce(bool)) {
     if let Some((to, body)) = create { let _ = HTTP.post(to).header("content-type", "application/json").body(body).timeout(Duration::from_secs(40)).send().await; }
     let Some(mut r) = grab(&url, 0, HEAD - 1).await else { return done(false) };
     let total: u64 = r.headers().get("content-range").and_then(|v| v.to_str().ok()?.rsplit('/').next()?.parse().ok()).unwrap_or(0);
     let mut head = vec![];
     while head.len() < 16 << 10 && let Ok(Some(b)) = r.chunk().await { head.extend_from_slice(&b); }
-    let first = head.clone();
+    let (first, start) = (head.clone(), head.clone());
     let front = async {
         while (head.len() as u64) < HEAD && let Ok(Some(b)) = r.chunk().await { head.extend_from_slice(&b); }
+        if let Some((w, h)) = index::picture(&head) { size.store((w as u64) << 32 | h as u64, Relaxed); }
         head.len() >= 100_000
     };
     let mut rest = std::pin::pin!(async { if total >= 8 * HEAD && first.len() >= 16 << 10 { ahead(url.clone(), first, total, secs).await } });
@@ -126,6 +135,12 @@ async fn probe(url: String, create: Option<(String, String)>, secs: f64, speed: 
     if let Some((b, h)) = parts(&url) { speed.store(speed_of(&b, &h).await, Relaxed); }
     done(true);
     if !over { rest.await }
+    // An index at the end of the file was collected just now.
+    if size.load(Relaxed) == 0 && let Some(i) = index::index_at(&start).filter(|i| *i > HEAD && *i < total) && let Some(mut r) = grab(&url, i, (i + HEAD / 2).min(total - 1)).await {
+        let mut b = vec![];
+        while let Ok(Some(x)) = r.chunk().await { b.extend_from_slice(&x); }
+        if let Some((w, h)) = index::picture(&b) { size.store((w as u64) << 32 | h as u64, Relaxed); wake(); }
+    }
     if let Some((b, h)) = parts(&url) { speed.store(speed_of(&b, &h).await.max(speed.load(Relaxed)), Relaxed); hold(&b, &h, false).await; }
 }
 
@@ -168,7 +183,7 @@ impl App {
         add_trackers(&mut s);
         let (Some(req), Some(u)) = (create_req(&base, &s), torrent_url(&base, &s)) else { return };
         eprintln!("warming {id}");
-        let task = RT.spawn(probe(u, Some(req), secs, Default::default(), |_| {})).abort_handle();
+        let task = RT.spawn(probe(u, Some(req), secs, Default::default(), Default::default(), |_| {})).abort_handle();
         if let Some(w) = self.warms.iter_mut().find(|w| w.id == id) { (w.hash, w.task) = (hash_of(&s), Some(task)); }
     }
     fn warm_end(&self, w: Warm) {
@@ -184,19 +199,29 @@ impl App {
     /// Sources worth trying, best first: mostly the wanted quality, with a few others in case none of those answers.
     pub fn lineup(&self) -> Vec<Src> {
         let (want, other): (Vec<&Src>, Vec<&Src>) = self.det.srcs.iter().filter(|s| s.playable).partition(|s| s.res == self.wished());
-        let n = want.len().min(8 - other.len().min(3));
-        let mut v: Vec<Src> = want[..n].iter().chain(other.iter().take(8 - n)).map(|s| (*s).clone()).collect();
+        let n = want.len().min(12 - other.len().min(3));
+        let mut v: Vec<Src> = want[..n].iter().chain(other.iter().take(12 - n)).map(|s| (*s).clone()).collect();
+        // Usually another quality is picked than the one set: three of those lead, and the best of the others stay in.
+        let q = self.wished();
+        if q != self.cfg.quality { for s in v.iter_mut().filter(|s| s.res == q).take(3) { s.score += 1000.; } }
         v.sort_by(|a, b| b.score.total_cmp(&a.score));
         v
     }
     /// The quality the user looks at: the one the list is narrowed to, or the one from the settings.
-    fn wished(&self) -> u32 { if self.cfg.ask_src && self.src_q > 1 && self.det.srcs.iter().any(|s| s.playable && s.res == self.src_q) { self.src_q } else { self.cfg.quality } }
+    fn wished(&self) -> u32 {
+        let there = |q: &u32| *q > 1 && self.det.srcs.iter().any(|s| s.playable && s.res == *q);
+        if self.cfg.ask_src { [self.src_q, self.cfg.picked].into_iter().find(there).unwrap_or(self.cfg.quality) } else { self.cfg.quality }
+    }
     /// The list was narrowed to another quality: its best few are connected right away.
     pub fn race_look(&mut self) {
         if self.pl.is_some() || self.race.as_ref().is_none_or(|r| Some(&r.video) != self.det.video.as_ref()) { return }
         let q = self.wished();
-        let v: Vec<Src> = self.det.srcs.iter().filter(|s| s.playable && s.res == q && needs_server(&s.stream)).take(4).cloned().collect();
+        let mut v: Vec<Src> = self.det.srcs.iter().filter(|s| s.playable && s.res == q && needs_server(&s.stream)).take(8).cloned().collect();
+        // Those of the other qualities whose turn has not come make room.
+        if let Some(r) = &mut self.race { r.lanes.retain(|l| l.task.is_some() || l.src.res == q); }
+        let later = v.split_off(v.len().min(4));
         self.race_heat(v, false);
+        for s in later { self.race_add(s); }
     }
     /// Puts these in the race ahead of any limit; `again` also has those that ran before start over.
     fn race_heat(&mut self, v: Vec<Src>, again: bool) {
@@ -206,7 +231,7 @@ impl App {
             let h = hash_of(&s.stream);
             match r.lanes.iter_mut().find(|l| hash_of(&l.src.stream) == h) {
                 Some(l) => { l.hot = true; if again || (l.task.is_none() && l.ready_at.is_none()) { if let Some(t) = l.task.take() { t.abort(); } (l.state, l.ready_at) = (Arc::new(AtomicU8::new(RUN)), None); } }
-                None => r.lanes.push(Lane { src: s, state: Arc::new(AtomicU8::new(RUN)), task: None, ready_at: None, hot: true, guest: false, speed: Default::default() }),
+                None => r.lanes.push(Lane { src: s, state: Arc::new(AtomicU8::new(RUN)), task: None, ready_at: None, hot: true, guest: false, speed: Default::default(), size: Default::default() }),
             }
         }
     }
@@ -219,7 +244,7 @@ impl App {
         add_trackers(&mut s);
         let (StreamSource::Torrent { .. }, Some(b)) = (&s.source, self.server.url()) else { return };
         let (Some((to, body)), Some(u)) = (create_req(&b, &s), torrent_url(&b, &s)) else { return };
-        RT.spawn(probe(u, Some((to, body)), secs, Default::default(), |_| {}));
+        RT.spawn(probe(u, Some((to, body)), secs, Default::default(), Default::default(), |_| {}));
     }
     /// Second at which `video` will resume.
     pub fn resume_secs(&self, video: &str) -> f64 {
@@ -233,7 +258,7 @@ impl App {
         // What was being collected of the other episode ends, though, or it would hold up this one.
         self.race_stop(q.iter().filter_map(|s| hash_of(&s.stream)).collect(), false);
         let now = Instant::now();
-        self.race = Some(Race { video: video.into(), at: now, last: now, lanes: vec![], secs: None, heated: false });
+        self.race = Some(Race { video: video.into(), at: now, last: now, lanes: vec![], secs: None, heated: false, sized: 0 });
         for s in q { self.race_add(s); }
         self.race_tick();
     }
@@ -241,10 +266,10 @@ impl App {
         let Some(r) = &mut self.race else { return };
         if matches!(s.stream.source, StreamSource::External { .. }) { return }
         add_trackers(&mut s.stream);
-        if r.lanes.len() < 10 && !r.lanes.iter().any(|l| l.src.stream.source == s.stream.source) {
+        if r.lanes.len() < 20 && !r.lanes.iter().any(|l| l.src.stream.source == s.stream.source) {
             // Latecomers take the place their score gives them. The first link stays first: the player is opening it.
             let i = if needs_server(&s.stream) { r.lanes.iter().enumerate().position(|(i, l)| l.src.score < s.score && (i > 0 || needs_server(&l.src.stream))).unwrap_or(r.lanes.len()) } else { r.lanes.len() };
-            r.lanes.insert(i, Lane { src: s, state: Arc::new(AtomicU8::new(RUN)), task: None, ready_at: None, hot: false, guest: false, speed: Default::default() });
+            r.lanes.insert(i, Lane { src: s, state: Arc::new(AtomicU8::new(RUN)), task: None, ready_at: None, hot: false, guest: false, speed: Default::default(), size: Default::default() });
         }
     }
     /// This source already delivers.
@@ -256,6 +281,43 @@ impl App {
     pub fn race_speed(&self, s: &Src) -> Option<u64> {
         let h = hash_of(&s.stream)?;
         self.race.as_ref()?.lanes.iter().find(|l| hash_of(&l.src.stream).as_ref() == Some(&h)).map(|l| l.speed.load(Relaxed)).filter(|n| *n > 0)
+    }
+    /// The rows on the screen are connected from the top down, a few at a time: any of them may be clicked next.
+    pub fn race_seen(&mut self, v: Vec<Src>) {
+        if !self.cfg.ask_src || !self.quick() || self.pl.is_some() { return }
+        let Some(r) = self.race.as_ref().filter(|r| Some(&r.video) == self.det.video.as_ref()) else { return };
+        let on = r.lanes.iter().filter(|l| l.state.load(Relaxed) == RUN && (l.task.is_some() || l.hot)).count();
+        // Silent ones do not hold up the rest for long.
+        if on >= 7 || on >= 3 && r.last.elapsed().as_millis() < 1100 { return }
+        let next = v.into_iter().filter(|s| s.playable && needs_server(&s.stream)).find(|s| { let h = hash_of(&s.stream); !r.lanes.iter().any(|l| (l.task.is_some() || l.hot) && hash_of(&l.src.stream) == h) });
+        if let Some(s) = next { self.race_heat(vec![s], false); self.dirty = true; }
+    }
+    /// Being connected right now.
+    pub fn race_busy(&self, s: &Src) -> bool {
+        let h = hash_of(&s.stream);
+        h.is_some() && self.race.as_ref().is_some_and(|r| Some(&r.video) == self.det.video.as_ref() && r.lanes.iter().any(|l| l.task.is_some() && l.state.load(Relaxed) == RUN && hash_of(&l.src.stream) == h))
+    }
+    /// Width and height of the picture, once its file was looked into.
+    pub fn race_size(&self, s: &Src) -> Option<(u32, u32)> {
+        let h = hash_of(&s.stream)?;
+        let r = self.race.as_ref().filter(|r| Some(&r.video) == self.det.video.as_ref())?;
+        r.lanes.iter().find(|l| hash_of(&l.src.stream).as_ref() == Some(&h)).map(|l| l.size.load(Relaxed)).filter(|n| *n > 0).map(|n| ((n >> 32) as u32, n as u32))
+    }
+    /// Sources from the fastest to the slowest. The row under the pointer stays where it is, or a click would hit another.
+    pub fn by_speed(&mut self, mut v: Vec<Src>, only: u32) -> Vec<Src> {
+        let sig = (self.det.video.clone().unwrap_or_default(), v.len(), only);
+        if let Some(s) = &self.sorted && s.1 == sig && s.0.elapsed().as_millis() < 400 { return s.2.clone() }
+        let last = self.played.get(&self.det.id).and_then(|l| l.hash.clone());
+        let lanes: Vec<(Option<String>, u8, u64, bool)> = self.race.iter().filter(|r| Some(&r.video) == self.det.video.as_ref()).flat_map(|r| &r.lanes)
+            .map(|l| (hash_of(&l.src.stream), l.state.load(Relaxed), l.speed.load(Relaxed), l.size.load(Relaxed) > 0)).collect();
+        v.sort_by_cached_key(|s| {
+            let h = hash_of(&s.stream);
+            let l = lanes.iter().find(|l| h.is_some() && l.0 == h);
+            std::cmp::Reverse((s.playable, swift(l.map(|l| l.1), l.map_or(0, |l| l.2), !needs_server(&s.stream), crate::about::about(&s.stream).seeds.unwrap_or(0), l.is_some_and(|l| l.3) || h.is_some() && h == last)))
+        });
+        if let Some((i, o)) = &self.src_over && let Some(at) = v.iter().position(|s| s.stream.source == *o) { let s = v.remove(at); v.insert((*i).min(v.len()), s); }
+        self.sorted = Some((Instant::now(), sig, v.clone()));
+        v
     }
     /// The pointer rests on this source in the list: it is connected right away, so that a click finds it ready.
     pub fn race_hover(&mut self, s: &Src) {
@@ -274,23 +336,43 @@ impl App {
         if r.lanes.len() > 20 { return }
         let mut s = s.clone();
         add_trackers(&mut s.stream);
-        r.lanes.push(Lane { src: s, state: Arc::new(AtomicU8::new(RUN)), task: None, ready_at: None, hot: true, guest: true, speed: Default::default() });
+        r.lanes.push(Lane { src: s, state: Arc::new(AtomicU8::new(RUN)), task: None, ready_at: None, hot: true, guest: true, speed: Default::default(), size: Default::default() });
+    }
+    /// The server ended by itself: a new one is started, and whatever was being fetched is asked for again at once.
+    pub fn tick_server(&mut self) {
+        if !self.server.crashed() { return }
+        // One that ends over and over is left to the usual retries.
+        if self.revived.is_some_and(|t| t.elapsed().as_secs() < 5) { return }
+        self.revived = Some(Instant::now());
+        self.server.stop();
+        if let Err(e) = self.server.ensure(self.cfg.torrent) { eprintln!("{e}"); return }
+        crate::env::note("the server ended by itself and was started again");
+        if let Some(r) = &mut self.race { for l in r.lanes.iter_mut().filter(|l| needs_server(&l.src.stream)) {
+            if let Some(t) = l.task.take() { t.abort(); }
+            (l.state, l.ready_at) = (Arc::new(AtomicU8::new(RUN)), None);
+        } }
+        self.reopen();
     }
     pub fn race_tick(&mut self) {
         // The user picks: the likeliest few are kept connected, and whatever the pointer rests on.
         let few = self.cfg.ask_src && !self.keeps();
+        let q = self.wished();
         let Some(r) = &self.race else { return };
         // Sources of slower addons join late.
         // While one is opened by hand or already plays, only those called for join.
         let calm = self.pl.as_ref().is_some_and(|p| p.visible || p.by_hand());
-        if !calm && self.det.video.as_ref() == Some(&r.video) && r.lanes.len() < 10 {
+        if !calm && self.det.video.as_ref() == Some(&r.video) && r.lanes.len() < 14 {
             for s in self.lineup() { self.race_add(s); }
         }
         let video = self.race.as_ref().unwrap().video.clone();
         let secs = self.race.as_ref().and_then(|r| r.secs).unwrap_or_else(|| self.resume_secs(&video));
         if self.race.as_ref().unwrap().lanes.iter().any(|l| l.task.is_none() && needs_server(&l.src.stream)) { let _ = self.server.ensure(self.cfg.torrent); }
         let base = self.server.url();
+        // The list shows who is ready.
+        if self.show_src && self.race.as_ref().is_some_and(|r| r.lanes.iter().any(|l| l.ready_at.is_none() && l.state.load(Relaxed) == READY)) { self.dirty = true; self.sorted = None; }
         let Some(r) = &mut self.race else { return };
+        let sized = r.lanes.iter().filter(|l| l.size.load(Relaxed) > 0).count();
+        if sized != r.sized { r.sized = sized; self.dirty = true; }
         // A direct link is opened by the player at once; the rest wait to see whether it works.
         let direct = r.lanes.first().is_some_and(|l| !needs_server(&l.src.stream));
         let late = r.at.elapsed().as_secs_f32() > 2.5 || r.lanes.first().is_some_and(|l| l.state.load(Relaxed) == DEAD);
@@ -299,11 +381,11 @@ impl App {
             let running = r.lanes.iter().filter(|l| l.task.is_some() && l.state.load(Relaxed) == RUN).count();
             let l = &mut r.lanes[i];
             if l.task.is_some() {
-                if l.ready_at.is_none() && l.state.load(Relaxed) == READY { l.ready_at = Some(Instant::now()); eprintln!("race: source {} ready after {} ms", i + 1, r.at.elapsed().as_millis()); }
+                if l.ready_at.is_none() && l.state.load(Relaxed) == READY { l.ready_at = Some(Instant::now()); eprintln!("race: source {} ({}p) ready after {} ms", i + 1, l.src.res, r.at.elapsed().as_millis()); }
                 continue;
             }
             // Four swarms at once; more join only while those stay silent.
-            if !r.lanes[i].hot && (calm || few && r.lanes.iter().filter(|l| l.task.is_some()).count() >= 5 || running >= 4 && r.last.elapsed().as_secs_f32() < 1. || running >= 6) { continue }
+            if !r.lanes[i].hot && (calm || few && r.lanes.iter().filter(|l| l.task.is_some() && (l.src.res == q) == (r.lanes[i].src.res == q)).count() >= if r.lanes[i].src.res == q { 4 } else { 1 } || running >= 4 && r.last.elapsed().as_secs_f32() < 1. || running >= 6) { continue }
             let l = &mut r.lanes[i];
             let (url, create) = match &l.src.stream.source {
                 StreamSource::Torrent { .. } => {
@@ -317,7 +399,7 @@ impl App {
             };
             r.last = Instant::now();
             let state = l.state.clone();
-            l.task = Some(RT.spawn(probe(url, create, secs, l.speed.clone(), move |ok| { state.store(if ok { READY } else { DEAD }, Relaxed); wake(); })).abort_handle());
+            l.task = Some(RT.spawn(probe(url, create, secs, l.speed.clone(), l.size.clone(), move |ok| { state.store(if ok { READY } else { DEAD }, Relaxed); wake(); })).abort_handle());
         }
     }
     /// The best source that already delivers. A better ranked one gets `grace` ms to catch up.
@@ -352,13 +434,17 @@ impl App {
     /// One was chosen. The others stop fetching but stay connected, ready to take over.
     /// Up to three of quality `spare` go on trying until there is a picture.
     pub fn race_park(&mut self, keep: Option<&Stream>, spare: Option<u32>) {
-        let mut left = 3;
+        let (mut left, mut ready) = (3, 5);
         let (keep, base) = (keep.and_then(hash_of), self.server.url());
         let Some(r) = &mut self.race else { return };
         r.lanes.retain_mut(|l| {
             l.hot = false;
             let h = hash_of(&l.src.stream);
-            if l.task.is_none() || (h.is_some() && h == keep) || l.state.load(Relaxed) == READY { return true }
+            if l.task.is_none() || (h.is_some() && h == keep) { return true }
+            // A handful of prepared ones is plenty beside a film that plays.
+            if l.state.load(Relaxed) == READY && ready > 0 { ready -= 1; return true }
+            // One that already sends something may be needed in a moment.
+            if spare.is_some() && l.size.load(Relaxed) > 0 { return true }
             if spare == Some(l.src.res) && left > 0 { left -= 1; return true }
             if let Some(t) = l.task.take() { t.abort(); }
             forget(&base, h);
@@ -388,33 +474,39 @@ impl App {
         let (Some(cur), Some(want)) = (p.source().filter(|c| needs_server(&c.stream)).cloned(), p.want.clone()) else { return };
         if self.det.video.as_ref() != Some(&want) || self.swaps.as_ref().is_some_and(|s| s.0 == want && s.1 >= 2) { return }
         let Some(wait) = p.waiting() else { if let Some(r) = &mut self.race && r.secs.is_some() && p.visible { (r.secs, r.heated) = (None, false); } return };
+        // The server has no figures for a torrent nobody has answered for yet.
+        let still = !p.visible && match p.flow { Some(f) => f < 150e3, None => wait > 700 };
         let (mid, known, flow, time) = (p.visible, p.length_known(), p.flow.unwrap_or(0.), p.place());
-        if wait < if mid { 2500 } else { 700 } { return }
+        if wait < if mid { 1500 } else { 250 } { return }
         if self.race.as_ref().is_none_or(|r| r.video != want) {
             self.race_end(None);
             let now = Instant::now();
-            self.race = Some(Race { video: want.clone(), at: now, last: now, lanes: vec![], secs: None, heated: false });
+            self.race = Some(Race { video: want.clone(), at: now, last: now, lanes: vec![], secs: None, heated: false, sized: 0 });
         }
         let ch = hash_of(&cur.stream);
         if !std::mem::replace(&mut self.race.as_mut().unwrap().heated, true) {
             if mid { self.race.as_mut().unwrap().secs = Some((time - 3.).max(0.)); }
             let v: Vec<Src> = self.det.srcs.iter().filter(|s| s.playable && s.res == cur.res && needs_server(&s.stream) && hash_of(&s.stream) != ch).take(3).cloned().collect();
             // Those that were being tried before the click go on; new ones only fill up.
-            let on = if mid { 0 } else { self.race.as_ref().unwrap().lanes.iter().filter(|l| l.src.res == cur.res && hash_of(&l.src.stream) != ch && l.state.load(Relaxed) != DEAD).count() };
+            let on = if mid { 0 } else { self.race.as_ref().unwrap().lanes.iter().filter(|l| l.src.res == cur.res && hash_of(&l.src.stream) != ch && l.task.is_some() && l.state.load(Relaxed) != DEAD).count() };
             self.race_heat(v.into_iter().take(3usize.saturating_sub(on)).collect(), mid);
         }
-        if wait < if mid { 4000 } else if known { 3500 } else { 1800 } { return }
-        let best = self.race.as_ref().unwrap().lanes.iter().filter(|l| l.ready_at.is_some() && l.src.res == cur.res && hash_of(&l.src.stream) != ch).max_by_key(|l| l.speed.load(Relaxed)).map(|l| (l.src.clone(), l.speed.load(Relaxed) as f64));
+        // Nothing comes in from it: no reason to look on.
+        if wait < if mid { 3000 } else if still { 300 } else if known { 2200 } else { 1200 } { return }
+        // One that stays silent gives way even to another quality, if nothing else is ready.
+        let any = still && wait > 1500;
+        let best = self.race.as_ref().unwrap().lanes.iter().filter(|l| l.ready_at.is_some() && (any || l.src.res == cur.res) && hash_of(&l.src.stream) != ch).max_by_key(|l| (l.src.res == cur.res, l.src.res <= cur.res.max(1080), l.speed.load(Relaxed))).map(|l| (l.src.clone(), l.speed.load(Relaxed) as f64));
         // One that is ready shows its picture at once, so before the first picture it need not be faster, only fast enough to go on.
-        let least = if mid { flow * 1.5 } else { (flow * 0.6).clamp(300e3, 1500e3) };
+        let least = if mid { flow * 1.5 } else { (flow * 0.6).clamp(if still { 80e3 } else { 300e3 }, 1500e3) };
         let Some((s, speed)) = best.filter(|b| b.1 > least) else { return };
         eprintln!("swapped after {wait} ms: {:.0} KB/s for {:.0} KB/s", speed / 1e3, flow / 1e3);
         crate::env::note(&format!("swapped a slow source after {wait} ms, {:.0} KB/s for {:.0} KB/s", speed / 1e3, flow / 1e3));
         let n = self.swaps.take().filter(|s| s.0 == want).map_or(0, |s| s.1);
         self.swaps = Some((want, n + 1));
+        let same = s.res == cur.res;
         self.change_src(s);
         if let Some(r) = &mut self.race { (r.heated, r.secs) = (false, None); }
-        self.say("المصدر كان بطيء، بدّلناه بأسرع منه بنفس الجودة");
+        self.say(if same { "المصدر كان بطيء، بدّلناه بأسرع منه بنفس الجودة" } else { "المصدر ما يستجيب، شغّلنا لك مصدر جاهز بجودة ثانية" });
     }
     /// Stops everybody but `keep`, so the whole line goes to what is playing.
     pub fn race_end(&mut self, keep: Option<&Stream>) { self.race_stop(keep.and_then(hash_of).into_iter().collect(), true) }
@@ -429,5 +521,16 @@ impl App {
             if kept { continue }
             forget(&self.server.url(), h);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn fastest_first() {
+        let mut v = [("tried in vain", swift(Some(DEAD), 0, false, 900, false)), ("few", swift(None, 0, false, 5, false)), ("ready", swift(Some(READY), 900_000, false, 3, true)), ("many", swift(Some(RUN), 0, false, 500, false)), ("ready, faster", swift(Some(READY), 2_000_000, false, 2, true)), ("link", swift(None, 0, true, 0, false)), ("coming in", swift(Some(RUN), 0, false, 9, true))];
+        v.sort_by_key(|x| std::cmp::Reverse(x.1));
+        assert_eq!(v.map(|x| x.0), ["ready, faster", "ready", "coming in", "link", "many", "few", "tried in vain"]);
     }
 }

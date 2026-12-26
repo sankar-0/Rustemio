@@ -111,7 +111,9 @@ impl Mpv {
     }
     pub fn set(&self, k: &str, v: &str) {
         let (k, v) = (CString::new(k).unwrap(), CString::new(v.replace('\0', "")).unwrap());
+        let t = Instant::now();
         unsafe { (self.api.set_prop)(self.h.0, k.as_ptr(), v.as_ptr()); }
+        if t.elapsed().as_millis() > 60 { eprintln!("SET {k:?}={v:?} took {} ms", t.elapsed().as_millis()); }
     }
     pub fn cmd(&self, args: &[&str]) {
         let c: Vec<CString> = args.iter().map(|a| CString::new(a.replace('\0', "")).unwrap()).collect();

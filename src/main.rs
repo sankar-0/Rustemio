@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-mod about; mod ai; mod app; mod ar; mod design; mod env; mod extra; mod gfx; mod icons; mod img; mod index; mod lang; mod links; mod logos; mod model; mod mpv; mod pages; mod player; mod race; mod search; mod server; mod skip; mod subs; mod update; mod views;
+mod about; mod ai; mod app; mod ar; mod design; mod env; mod extra; mod gfx; mod icons; mod img; mod index; mod lang; mod links; mod logos; mod model; mod mpv; mod pages; mod player; mod race; mod reader; mod search; mod server; mod skip; mod subs; mod update; mod views;
 
 use app::*;
 use std::{cell::RefCell, sync::atomic::Ordering, time::{Duration, Instant}};
@@ -111,6 +111,15 @@ fn pump() -> bool {
         }
         if std::mem::take(&mut a.want_full) && a.fullscreen.is_none() { toggle_fullscreen(a); }
         a.tick();
+        // Windows asks for the pointer's shape only when the mouse moves, so a still one has to be put away here.
+        let hide = a.cursor_hidden();
+        if std::mem::replace(&mut a.no_cursor, hide) != hide {
+            let (mut p, mut over) = (POINT::default(), HWND::default());
+            unsafe {
+                if GetCursorPos(&mut p).is_ok() { over = WindowFromPoint(p); }
+                if over == a.hwnd || IsChild(a.hwnd, over).as_bool() { SetCursor(if hide { None } else { LoadCursorW(None, IDC_ARROW).ok() }); }
+            }
+        }
         let visible = unsafe { !IsIconic(a.hwnd).as_bool() };
         if visible && (a.dirty || a.animating) && let Err(e) = a.draw() { eprintln!("draw: {e}"); a.animating = false; }
         visible && (a.animating || a.dirty)
