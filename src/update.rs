@@ -67,10 +67,12 @@ async fn fetch(rel: Release, got: Arc<AtomicU32>) -> Result<std::path::PathBuf, 
     Ok(to)
 }
 /// Notes hold both languages with a line of dashes between, in either order.
+/// Share of Arabic among the letters: English notes may quote an Arabic word, and the other way round.
+fn letters(s: &str) -> f32 { let n = |f: fn(&char) -> bool| s.chars().filter(f).count() as f32; n(|c| ('\u{600}'..='\u{6ff}').contains(c)) / n(|c| c.is_alphabetic()).max(1.) }
 fn notes(s: &str) -> String {
     let s = s.replace('\r', "");
     let (a, b) = s.split_once("\n---\n").unwrap_or((&s, &s));
-    let (ar, en) = if is_arabic(a) { (a, b) } else { (b, a) };
+    let (ar, en) = if letters(a) >= letters(b) { (a, b) } else { (b, a) };
     crate::lang::pick(ar, en).lines().map(|l| l.trim().trim_start_matches(['#', '*', '-']).trim().replace("**", "")).filter(|l| !l.is_empty()).take(9).map(|l| format!("•  {l}")).collect::<Vec<_>>().join("\n") // ar
 }
 
@@ -215,5 +217,18 @@ mod tests {
         assert_eq!(choose(all(), "Me/App", false, "0.2.0").unwrap().ver, "0.3.0");
         assert_eq!(choose(all(), "Me/App", true, "0.2.0").unwrap().ver, "0.4.0-beta.1");
         assert!(choose(all(), "Me/App", true, "0.4.0").is_none());
+    }
+}
+
+#[cfg(test)]
+mod notes_test {
+    #[test]
+    fn notes_in_the_chosen_language() {
+        for s in ["## New\n- The letter ع is fixed\n\n---\n\n- إصلاح What's new\n", "- إصلاح What's new\n\n---\n\n## New\n- The letter ع is fixed\n"] {
+            crate::lang::set(true);
+            assert_eq!(super::notes(s), "•  New\n•  The letter ع is fixed");
+            crate::lang::set(false);
+            assert_eq!(super::notes(s), "•  إصلاح What's new");
+        }
     }
 }

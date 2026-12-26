@@ -11,8 +11,15 @@ impl App {
     pub fn chrome(&mut self) { self.nav_bar() }
     pub fn account(&mut self) {
         if self.core.read().ctx.profile.auth.is_some() { self.set_tab = 6; self.go(Page::Settings); return }
-        self.core.send_to(CoreField::AuthLink, Action::Load(ActionLoad::Link));
+        self.login = Login::default();
         self.modal = Modal::Login;
+        self.focus = Some(Field::Email);
+    }
+    /// For accounts made with Google, Apple or Facebook, and for whoever would rather not type a password here.
+    fn account_web(&mut self) {
+        self.login.web = true;
+        self.focus = None;
+        self.core.send_to(CoreField::AuthLink, Action::Load(ActionLoad::Link));
         self.link_poll = Some(std::time::Instant::now());
     }
 
@@ -176,7 +183,8 @@ impl App {
         let mut x = w - 40.;
         for ty in &sel.types { x = self.pill(x, 82., ty_ar(&ty.r#type), ty.selected, load(ty.request.clone())); }
         x -= 20.;
-        for c in &sel.catalogs { if x > 160. { x = self.pill(x, 82., &tr(&c.catalog), c.selected, load(c.request.clone())); } }
+        if self.cfg.lucky { self.button(r(30., 80., 120., 38.), icons::DICE, "فاجئني", false, |a| a.surprise()); }
+        for c in &sel.catalogs { if x > if self.cfg.lucky { 300. } else { 160. } { x = self.pill(x, 82., &tr(&c.catalog), c.selected, load(c.request.clone())); } }
         let mut top = 130.;
         if let Some(e) = sel.extra.first().filter(|e| !e.options.is_empty()) {
             let area = r(0., 124., w, 48.);
@@ -759,6 +767,7 @@ impl App {
                 self.opt(&mut y, "لغة الترجمة", "", s.subtitles_language.clone(), vec![("العربية", l("ara")), ("الإنجليزية", l("eng")), ("بدون", None)], |a, v| a.settings(|s| s.subtitles_language = v));
                 self.opt(&mut y, "اللغة الاحتياطية", "إذا ما توفرت لغتك", s.secondary_subtitles_language.clone(), vec![("الإنجليزية", l("eng")), ("العربية", l("ara")), ("بدون", None)], |a, v| a.settings(|s| s.secondary_subtitles_language = v));
                 self.sub_places_list(&mut y);
+                self.opt(&mut y, "ترجمة المدمجة للعربي بالذكاء الاصطناعي", "إذا الملف فيه ترجمة إنجليزية مدمجة تتحول عربي بنفس توقيتها. النص يترجم عن طريق ترجمة قوقل", c.ai_sub, vec![("تلقائي", 2), ("من القائمة", 1), ("إيقاف", 0)], |a, v| { a.cfg.ai_sub = v; a.save_cfg(); });
                 self.on_off(&mut y, "إخفاء وصف الأصوات", "يشيل مثل [موسيقى] و(يضحك) من الترجمة", c.no_sdh, |a, v| { a.cfg.no_sdh = v; a.save_cfg(); });
                 self.on_off(&mut y, "تنسيق الترجمة الأصلي", "يحافظ على ألوان وخطوط ترجمات ASS", s.ass_subtitles_styling, |a, v| { a.settings(|s| s.ass_subtitles_styling = v); a.mpv = None; });
                 // Live sample over a picture-like backdrop.
@@ -815,6 +824,9 @@ impl App {
                 self.action(&mut y, "مجلد البيانات", "إعداداتك ومكتبتك والملفات المؤقتة", "", "افتح", |_| crate::open_folder(&crate::env::DATA));
             }
             9 => {
+                self.on_off(&mut y, "مؤقت النوم", "زر في المشغل يوقف المشاهدة بعد مدة أو مع نهاية الحلقة", c.sleep_btn, |a, v| { a.cfg.sleep_btn = v; if !v { a.sleep = None; } a.save_cfg(); });
+                self.on_off(&mut y, "المشغل المصغّر", "زر في المشغل يخلي الفيديو نافذة صغيرة فوق باقي البرامج", c.mini_btn, |a, v| { a.cfg.mini_btn = v; a.save_cfg(); });
+                self.on_off(&mut y, "فاجئني", "زر في صفحة استكشف يفتح لك عمل عشوائي", c.lucky, |a, v| { a.cfg.lucky = v; a.save_cfg(); });
                 self.on_off(&mut y, "المنصات", "صف نتفليكس وديزني وغيرها في الرئيسية", c.services, |a, v| { a.cfg.services = v; a.save_cfg(); });
                 self.on_off(&mut y, "سلاسل الأفلام", "صف في الرئيسية يجمع أفلام كل سلسلة في صفحة", c.sets, |a, v| { a.cfg.sets = v; a.save_cfg(); });
                 self.on_off(&mut y, "باقي السلسلة", "أجزاء السلسلة الثانية في صفحة الفيلم", c.set_row, |a, v| { a.cfg.set_row = v; a.extra = Default::default(); a.save_cfg(); });
@@ -839,7 +851,7 @@ impl App {
             10 => self.updates_tab(&mut y),
             8 => {
                 let left = crate::lang::pick("→  ←", "←  →");
-                let play: [(&str, &str); 12] = [("مسافة", "إيقاف مؤقت وتشغيل"), (left, "تقديم وترجيع"), ("Shift + → ←", "تقديم وترجيع قصير"), ("↑  ↓", "رفع وخفض الصوت"), ("M", "كتم الصوت"), ("S", "قائمة الترجمة"), ("E", "قائمة الحلقات"), ("G", "مزامنة الترجمة"), ("A", "قائمة الصوت"), ("[  ]", "تبطيء وتسريع"), ("Enter", "تخطي المقدمة أو الحلقة التالية"), ("Esc", "خروج من المشغل")];
+                let play: [(&str, &str); 14] = [("P", "المشغل المصغّر"), ("T", "مؤقت النوم"), ("مسافة", "إيقاف مؤقت وتشغيل"), (left, "تقديم وترجيع"), ("Shift + → ←", "تقديم وترجيع قصير"), ("↑  ↓", "رفع وخفض الصوت"), ("M", "كتم الصوت"), ("S", "قائمة الترجمة"), ("E", "قائمة الحلقات"), ("G", "مزامنة الترجمة"), ("A", "قائمة الصوت"), ("[  ]", "تبطيء وتسريع"), ("Enter", "تخطي المقدمة أو الحلقة التالية"), ("Esc", "خروج من المشغل")];
                 let page: [(&str, &str); 4] = [("F11", "ملء الشاشة أو الخروج منه"), ("Ctrl + F", "بحث"), ("Ctrl + 1…6", "التنقل بين الصفحات"), ("Shift + ↕", "تمرير الصفوف بالعرض")];
                 self.keys(&mut y, "في المشغل", &play);
                 self.keys(&mut y, "في الصفحات", &page);
@@ -850,9 +862,10 @@ impl App {
                 self.g.fill(b, 16., C(0xffffff, 0.045));
                 self.g.text(user.as_deref().unwrap_or("زائر"), r(b.x + 200., b.y + 14., b.w - 220., 32.), t(20., W::Black, HI));
                 self.g.text(if user.is_some() { "مكتبتك وإضافاتك متزامنة مع حساب ستريميو" } else { "سجّل دخولك بحساب ستريميو لتجي مكتبتك وإضافاتك" }, r(b.x + 200., b.y + 48., b.w - 220., 26.), t(14., W::Medium, MUTED).body());
-                if user.is_some() { self.button(r(b.x + 20., b.y + 23., 150., 44.), "", "تسجيل الخروج", false, |a| a.core.send(Action::Ctx(ActionCtx::Logout))); }
+                if user.is_some() { self.button(r(b.x + 20., b.y + 23., 150., 44.), "", "تسجيل الخروج", false, |a| a.sign_out()); }
                 else { self.button(r(b.x + 20., b.y + 23., 150., 44.), "", "تسجيل الدخول", true, |a| a.account()); }
                 y += 100.;
+                self.on_off(&mut y, "زر Install في مواقع الإضافات", "إذا ضغطت Install في موقع إضافات ستريميو، تنفتح الإضافة هنا بدل ستريميو", c.links, |a, v| { a.cfg.links = v; a.save_cfg(); crate::links::apply(v); });
             }
         }
         self.set_len = y + off - 92. + 40. + self.pad();
@@ -874,6 +887,32 @@ impl App {
         let i = r(b.x + 36., b.y, b.w - 72., b.h);
         let btn = r(b.x + b.w / 2. - 110., b.bottom() - 76., 220., 48.);
         match self.modal.clone() {
+            Modal::Login if !self.login.web => {
+                self.g.text("تسجيل الدخول", r(i.x, b.y + 20., i.w, 40.), t(27., W::Black, HI).center());
+                self.g.text("بحساب ستريميو حقك، وتجي معه إضافاتك ومكتبتك", r(i.x, b.y + 60., i.w, 26.), t(15., W::Medium, MUTED).body().center());
+                self.field(Field::Email, r(i.x + 20., b.y + 98., i.w - 40., 44.), "البريد الإلكتروني", icons::USER);
+                self.field(Field::Pass, r(i.x + 20., b.y + 150., i.w - 40., 44.), "كلمة المرور", icons::LOCK);
+                if self.login.bad { self.g.text("ما ضبط الدخول. تأكد من البريد وكلمة المرور والنت", r(i.x, b.y + 200., i.w, 24.), t(14., W::Bold, HI).center()); }
+                if self.login.busy { self.g.spinner(w / 2., b.y + 256., 16., self.t0.elapsed().as_secs_f32()); self.animating = true; }
+                else {
+                    let half = (i.w - 50.) / 2.;
+                    self.button(r(b.right() - 56. - half, b.y + 232., half, 48.), "", "دخول", true, |a| a.sign_in());
+                    self.button(r(i.x + 20., b.y + 232., half, 48.), "", "من المتصفح", false, |a| a.account_web());
+                }
+                self.g.text("سجلت في ستريميو بقوقل أو فيسبوك أو أبل؟ ادخل من المتصفح", r(i.x, b.y + 292., i.w, 24.), t(13., W::Medium, DIM).body().center());
+            }
+            Modal::Keep(list) => {
+                self.g.text("تضيفها لحسابك؟", r(i.x, b.y + 24., i.w, 40.), t(25., W::Black, HI).center());
+                self.g.text("هذي الإضافات كانت في التطبيق وما هي في حسابك. إذا ضفتها تطلع لك في ستريميو بعد", r(i.x, b.y + 66., i.w, 52.), t(15., W::Medium, MUTED).body().center().lines(2));
+                let names = list.iter().map(|a| a.manifest.name.clone()).collect::<Vec<_>>().join(crate::lang::comma());
+                self.g.text(&names, r(i.x, b.y + 128., i.w, 110.), t(17., W::Bold, HI).center().lines(4));
+                let half = (i.w - 50.) / 2.;
+                self.button(r(b.right() - 56. - half, b.bottom() - 76., half, 48.), "", "أضفها", true, move |a| {
+                    a.modal = Modal::None;
+                    for d in list.iter() { a.core.send(Action::Ctx(ActionCtx::InstallAddon(d.clone()))); }
+                });
+                self.button(r(i.x + 20., b.bottom() - 76., half, 48.), "", "لا", false, |a| a.back());
+            }
             Modal::Login => {
                 self.g.text("تسجيل الدخول", r(i.x, b.y + 22., i.w, 40.), t(27., W::Black, HI).center());
                 let code = self.core.read().auth_link.code.clone();

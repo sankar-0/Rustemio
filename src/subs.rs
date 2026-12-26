@@ -285,6 +285,7 @@ impl App {
     pub fn use_file(&mut self, url: String, code: String) {
         // One that failed earlier gets another chance.
         if self.cues.get(&url).is_some_and(|c| c.as_ref().is_some_and(|c| c.is_empty())) { self.cues.remove(&url); }
+        self.ai_stop();
         if let Some(m) = &self.mpv { m.set("sid", "no"); }
         let Some(p) = &mut self.pl else { return };
         p.own = Some((url.clone(), code));
@@ -325,7 +326,7 @@ impl App {
     pub fn set_delay(&mut self, d: f64) {
         let Some(p) = &mut self.pl else { return };
         p.sub_delay = (d * 100.).round() / 100.;
-        if let Some(m) = &self.mpv { m.set("sub-delay", &p.sub_delay.to_string()); }
+        if p.ai.is_none() && let Some(m) = &self.mpv { m.set("sub-delay", &p.sub_delay.to_string()); }
         self.own_cue();
     }
     pub fn sync_tab(&mut self, b: R) {

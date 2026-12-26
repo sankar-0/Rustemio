@@ -11,26 +11,28 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 #[derive(PartialEq, Clone, Debug)]
 pub enum Phase { Find, Server, Url, Open, Playing, Failed(String) }
 #[derive(PartialEq, Clone, Copy)]
-pub enum Menu { None, Subs, Audio, Speed, Sources }
+pub enum Menu { None, Subs, Audio, Speed, Sources, Sleep }
 #[derive(Clone, Default, Debug)]
-pub struct Track { pub id: i64, pub kind: String, pub lang: String, pub title: String, pub on: bool, pub ext: Option<String>, pub codec: String }
+pub struct Track { pub id: i64, pub kind: String, pub lang: String, pub title: String, pub on: bool, pub ext: Option<String>, pub codec: String, pub forced: bool }
 /// An episode opened ahead of the click: paused on its first frame in the hidden video window.
 pub struct Pre { video: String, src: Src, queue: VecDeque<Src>, url: Option<String>, start: f64, evs: Vec<Ev>, dead: bool, at: Instant }
 struct Sub { lang: String, code: String, label: String, source: String, on: bool, id: Option<i64>, url: String, rank: usize }
 
 pub struct Pl {
     pub phase: Phase, pub visible: bool, pub title: String, pub sub: String, pub bg: Option<String>, pub logo: Option<String>,
-    want: Option<String>, any: bool, cur: Option<Src>, queue: VecDeque<Src>, tried: Vec<Stream>, manual: bool,
+    pub want: Option<String>, any: bool, cur: Option<Src>, queue: VecDeque<Src>, tried: Vec<Stream>, manual: bool,
     pub since: Instant, begun: Instant,
     pub time: f64, dur: f64, cache: f64, pub paused: bool, buffering: bool, muted: bool, pub tracks: Vec<Track>, speed: f64, scale: u8, pub sub_delay: f64,
     pub menu: Menu, moved: Instant, sent: Instant, pub sub_done: bool, sub_lang: Option<String>, next_closed: bool, resume: f64, height: String, seek_to: Option<f64>,
     /// Subtitle line on screen, lines seen so far, and the moment the user marked as "heard".
-    pub cue: String, pub seen: Vec<Cue>, pub mark: Option<f64>, pub sub_tab: u8, native: bool,
+    pub cue: String, pub seen: Vec<Cue>, pub mark: Option<f64>, pub sub_tab: u8, pub native: bool,
     segs: Segs, chapters: Segs, zone: u8, lead: f64, skipped: u8, ahead: bool, jumped: bool,
     /// The first frame arrived before the core had finished loading.
     early: bool,
     /// Address and language of the add-on subtitle being shown; its lines are drawn by us.
     pub own: Option<(String, String)>,
+    /// The embedded English subtitle is being turned into Arabic; `own` then stands for the result.
+    pub ai: Option<crate::ai::Ai>,
     /// The file that the sync tab will need has been asked for.
     sub_warm: bool,
     /// Held on the first picture until the user has picked a subtitle.
@@ -126,7 +128,7 @@ fn load(m: &Mpv, url: &str, start: f64, sound: &str) {
     m.cmd(&["loadfile", url]);
 }
 
-fn is_picture(codec: &str) -> bool { ["pgs", "dvd", "dvb", "xsub"].iter().any(|c| codec.contains(c)) }
+pub fn is_picture(codec: &str) -> bool { ["pgs", "dvd", "dvb", "xsub"].iter().any(|c| codec.contains(c)) }
 /// mpv's position (100 is where the disc put it) and scale for our own height and size.
 fn native_place(pos: f32, size: f32) -> (f32, f32) {
     let d = crate::subs::SubStyle::default();
@@ -181,7 +183,7 @@ impl App {
         Pl { phase: Phase::Find, visible: false, title, sub: String::new(), bg: None, logo: None, want: None, any: false, cur: None, queue: VecDeque::new(), tried: vec![], manual: false,
             since: now, begun: now, time: 0., dur: 0., cache: 0., paused: false, buffering: false, muted: false, tracks: vec![], speed: self.pl.as_ref().map_or(self.cfg.speed, |p| p.speed), scale: self.pl.as_ref().map_or(self.cfg.fit, |p| p.scale), sub_delay: 0.,
             menu: Menu::None, moved: now, sent: now, sub_done: false, sub_lang: None, next_closed: false, resume: 0., height: String::new(), seek_to: None,
-            cue: String::new(), seen: vec![], mark: None, sub_tab: 0, native: false, segs: Segs::default(), chapters: Segs::default(), zone: 0, lead: 0., skipped: 0, ahead: false, jumped: false, early: false, own: None, sub_warm: false, asking: false, panel: false, seasons: false, flow: None, flow_at: now, noted: false, placed: (-1., -1.), heard: false, at: 0., peers: 0, again: 0, again_at: None }
+            cue: String::new(), seen: vec![], mark: None, sub_tab: 0, native: false, segs: Segs::default(), chapters: Segs::default(), zone: 0, lead: 0., skipped: 0, ahead: false, jumped: false, early: false, own: None, ai: None, sub_warm: false, asking: false, panel: false, seasons: false, flow: None, flow_at: now, noted: false, placed: (-1., -1.), heard: false, at: 0., peers: 0, again: 0, again_at: None }
     }
     /// Sound languages to look for, the wanted one first: the setting, or else the title's own.
     fn sound(&self) -> String {
@@ -355,11 +357,11 @@ impl App {
         if self.page == Page::Details { self.resting = None; }
         // A continue-watching card under the pointer counts as well: a click on it plays at once.
         let ask = self.cfg.ask_src;
-        let card = self.resting.clone().filter(|c| !ask && self.page == Page::Home && c.3.elapsed().as_millis() > 180);
+        let card = self.resting.clone().filter(|c| !ask && self.page == Page::Home && c.3.elapsed().as_millis() > 90);
         if (self.page != Page::Details && card.is_none()) || self.cfg.preload == 0 { self.drop_pre(); self.intent = None; return }
         if let Some((ty, id, v, _)) = &card && (self.det.id != *id || self.det.video.as_ref() != Some(v)) { self.load_details(ty, id, Some(v.clone())); return }
         if !self.det.ready { return }
-        let hovered = card.map(|c| c.2).or_else(|| self.intent.as_ref().filter(|i| i.1.elapsed().as_millis() > 180).map(|i| i.0.clone()));
+        let hovered = card.map(|c| c.2).or_else(|| self.intent.as_ref().filter(|i| i.1.elapsed().as_millis() > 90).map(|i| i.0.clone()));
         let main = if self.det.eps.is_empty() { Some(self.det.id.clone()) } else { self.next_ep() };
         // With the list of sources open, the sources in it are what will be clicked.
         let listed = self.det.video.clone().filter(|_| ask && self.show_src);
@@ -373,6 +375,8 @@ impl App {
         if self.pre.as_ref().is_none_or(|x| x.video != want) {
             let Some(mut q) = self.choose(&want, 500) else { return };
             self.stop_pre();
+            // Loading the engine takes a moment too; it happens while the sources are being tried.
+            self.warm_mpv();
             self.race_for(&want, q.clone());
             let mut src = q.pop_front().unwrap();
             add_trackers(&mut src.stream);
@@ -455,6 +459,7 @@ impl App {
         let (speed, fit) = (p.speed, p.scale);
         (p.cue, p.seen, p.sub_delay) = (String::new(), vec![], 0.);
         (p.own, p.sub_warm, p.asking) = (None, false, false);
+        p.ai = None;
         (p.flow, p.flow_at) = (None, Instant::now());
         p.lead = self.core.read().ctx.profile.settings.next_video_notification_duration as f64 / 1000.;
         p.tracks.clear();
@@ -502,6 +507,7 @@ impl App {
     }
     pub fn close_player(&mut self) {
         if self.pl.take().is_none() { return }
+        if self.mini.is_some() { crate::toggle_mini(self); }
         if std::mem::take(&mut self.full_ours) && self.fullscreen.is_some() { crate::toggle_fullscreen(self); }
         self.race_end(None);
         self.pre = None;
@@ -717,6 +723,7 @@ impl App {
                     self.core.send_to(CoreField::Player, Action::Player(ActionPlayer::TimeChanged { time, duration, device: "mpv".into() }));
                 }
                 self.auto_subs();
+                self.tick_ai();
             }
             Phase::Failed(_) => {}
         }
@@ -724,6 +731,7 @@ impl App {
     /// Picks the preferred subtitle language: embedded first, then the first addon result.
     fn auto_subs(&mut self) {
         let Some(p) = &mut self.pl else { return };
+        if p.ai.is_some() { return }
         if p.sub_done && !p.sub_warm && p.time > 4. && !self.core.read().player.subtitles.iter().any(|r| matches!(r.content, Some(Loadable::Loading))) {
             p.sub_warm = true;
             let lang = p.tracks.iter().find(|t| t.kind == "sub" && t.on && t.ext.is_none()).map(|t| t.lang.clone());
@@ -731,6 +739,7 @@ impl App {
             return;
         }
         if p.sub_done || p.tracks.is_empty() { return }
+        if self.core.read().ctx.profile.settings.subtitles_auto_select && self.ai_wanted() { return self.ai_start() }
         if let Some((u, code)) = self.pick_sub() { self.use_sub(u, code); }
     }
     /// Takes a fitting embedded track at once; an add-on's file is handed back.
@@ -769,6 +778,8 @@ impl App {
     }
     /// An add-on's subtitle goes to our own drawing, unless styled ones are left to the video engine.
     fn use_sub(&mut self, url: String, code: String) {
+        if url == crate::ai::MARK { return self.ai_start() }
+        self.ai_stop();
         if !self.core.read().ctx.profile.settings.ass_subtitles_styling { return self.use_file(url, code) }
         if let Some(m) = &self.mpv { m.cmd(&["sub-add", &url, "select", "", &code]); }
         if let Some(p) = &mut self.pl { p.sub_done = true; p.own = None; p.seen.clear(); }
@@ -809,10 +820,10 @@ impl App {
                 "track-list" => {
                     let j: serde_json::Value = serde_json::from_str(&v).unwrap_or_default();
                     let g = |t: &serde_json::Value, k: &str| t[k].as_str().unwrap_or("").to_string();
-                    p.tracks = j.as_array().into_iter().flatten().map(|t| Track { id: t["id"].as_i64().unwrap_or(0), kind: g(t, "type"), lang: g(t, "lang"), title: g(t, "title"), on: t["selected"] == true, ext: (t["external"] == true).then(|| g(t, "external-filename")), codec: g(t, "codec") }).collect();
+                    p.tracks = j.as_array().into_iter().flatten().map(|t| Track { id: t["id"].as_i64().unwrap_or(0), kind: g(t, "type"), lang: g(t, "lang"), title: g(t, "title"), on: t["selected"] == true, ext: (t["external"] == true).then(|| g(t, "external-filename")), codec: g(t, "codec"), forced: t["forced"] == true }).collect();
                     // Picture subtitles, and styled ones when asked for, stay with mpv.
                     let ass = self.core.read().ctx.profile.settings.ass_subtitles_styling;
-                    let native = p.tracks.iter().any(|t| t.kind == "sub" && t.on && (is_picture(&t.codec) || (ass && t.codec == "ass")));
+                    let native = p.ai.is_none() && p.tracks.iter().any(|t| t.kind == "sub" && t.on && (is_picture(&t.codec) || (ass && t.codec == "ass")));
                     if native != p.native { p.native = native; if let Some(m) = &self.mpv { m.set("sub-visibility", if native { "yes" } else { "no" }); } }
                 }
                 _ => {}
@@ -836,7 +847,8 @@ impl App {
                 else if p.phase == Phase::Playing && eof {
                     self.core.send_to(CoreField::Player, Action::Player(ActionPlayer::Ended));
                     let (next, binge) = { let c = self.core.read(); (c.player.next_video.is_some(), c.ctx.profile.settings.binge_watching) };
-                    if next && binge { self.play_next(); } else { self.close_player(); }
+                    if self.sleep == Some(Sleep::Episode) { self.sleep = None; self.close_player(); self.say("انتهى مؤقت النوم"); }
+                    else if next && binge { self.play_next(); } else { self.close_player(); }
                 } else if p.phase == Phase::Playing { p.visible = false; p.phase = Phase::Failed("انقطع البث".into()); }
             }
         }
@@ -922,8 +934,9 @@ impl App {
             VK_SPACE | VK_K => self.pause(),
             VK_LEFT => self.nudge(-step), VK_RIGHT => self.nudge(step),
             VK_UP => self.vol(self.cfg.volume + 5.), VK_DOWN => self.vol(self.cfg.volume - 5.),
-            VK_M => self.mute(), VK_S => self.menu(Menu::Subs), VK_A => self.menu(Menu::Audio), VK_N => self.play_next(), VK_E => { let on = self.pl.as_ref().is_some_and(|p| !p.panel); self.set_panel(on) } VK_RETURN => self.skip_now(), VK_G | VK_Y => self.mark_heard(),
+            VK_M => self.mute(), VK_P if self.cfg.mini_btn => crate::toggle_mini(self), VK_T if self.cfg.sleep_btn => self.menu(Menu::Sleep), VK_S => self.menu(Menu::Subs), VK_A => self.menu(Menu::Audio), VK_N => self.play_next(), VK_E => { let on = self.pl.as_ref().is_some_and(|p| !p.panel); self.set_panel(on) } VK_RETURN => self.skip_now(), VK_G | VK_Y => self.mark_heard(),
             VK_OEM_4 => self.set_speed(speed - 0.25), VK_OEM_6 => self.set_speed(speed + 0.25),
+            VK_ESCAPE if self.mini.is_some() => crate::toggle_mini(self),
             VK_ESCAPE => {
                 let exit = self.core.read().ctx.profile.settings.esc_exit_fullscreen;
                 if self.pl.as_ref().is_some_and(|p| p.asking) { self.close_player(); }
@@ -989,8 +1002,9 @@ impl App {
         if buffering { self.g.circle(w / 2., h / 2., 44., C(0, 0.55)); self.g.spinner(w / 2., h / 2., 22., self.t0.elapsed().as_secs_f32()); self.animating = true; }
         // With the episode list open the wheel belongs to it.
         let listed = self.pl.as_ref().is_some_and(|p| p.panel);
+        if self.mini.is_some() { return self.mini_ui(k) }
         if menu == Menu::None && !listed && self.cfg.wheel_vol && self.wheel != 0. { let v = self.cfg.volume + self.wheel as f64 * 5.; self.wheel = 0.; self.vol(v); }
-        self.hit(full, |a| match a.pl.as_ref().map(|p| (p.asking, p.panel, p.menu != Menu::None)) { Some((true, ..)) => {} Some((_, true, _)) => a.set_panel(false), Some((_, _, true)) => a.menu(Menu::None), _ => a.pause() });
+        if self.mini.is_none() { self.hit(full, |a| match a.pl.as_ref().map(|p| (p.asking, p.panel, p.menu != Menu::None)) { Some((true, ..)) => {} Some((_, true, _)) => a.set_panel(false), Some((_, _, true)) => a.menu(Menu::None), _ => a.pause() }); }
         if k >= 0.02 {
             self.g.grad(r(0., 0., w, 150.), C(0, 0.8 * k), C(0, 0.), false);
             self.g.grad(r(0., h - 210., w, 210.), C(0, 0.), C(0, 0.9 * k), false);
@@ -1071,6 +1085,14 @@ impl App {
             a.fit(s);
             a.say(["ملاءمة", "ملء الشاشة", "تمديد"][s as usize]);
         });
+        if w > 1120. {
+            if self.cfg.mini_btn { b(self, icons::MINI, crate::toggle_mini); }
+            if self.cfg.sleep_btn {
+                if self.sleep.is_some() { self.g.circle(x + 38., y + 8., 4., ACC); }
+                self.button(r(x, y, 46., 46.), icons::MOON, "", false, |a| a.menu(Menu::Sleep));
+                x -= 54.;
+            }
+        }
         if !height.is_empty() && fits { self.g.text(&format!("{height}p"), r(x - 30., y, 70., 46.), t(14., W::Bold, MUTED).mid()); }
         if menu != Menu::None { self.player_menu(menu, speed); self.g.mirror(None); }
         if self.pl.as_ref().is_some_and(|p| p.asking) {
@@ -1079,6 +1101,26 @@ impl App {
             self.g.text("اختر الترجمة، وبعدها ابدأ", r(20., h * 0.5 + 40., room - 40., 30.), t(17., W::Bold, HI).center());
         }
         self.panel_ui();
+    }
+    /// The small window: the picture, what is said, and the few buttons that fit. Dragging it anywhere else moves it.
+    fn mini_ui(&mut self, k: f32) {
+        let (w, h) = (self.g.w, self.g.h);
+        let Some(p) = &self.pl else { return };
+        let (time, dur, paused) = (p.seek_to.unwrap_or(p.time), p.dur, p.paused);
+        let line = if p.native { String::new() } else if self.cfg.no_sdh { crate::subs::spoken(&p.cue) } else { p.cue.clone() };
+        self.place_native();
+        self.draw_cue(&line, r(0., 0., w, h), 44. * k);
+        if k < 0.4 { return }
+        self.button(r(w - 46., 10., 36., 36.), icons::FULL, "", false, crate::toggle_mini);
+        self.button(r(10., 10., 36., 36.), icons::CLOSE, "", false, |a| a.close_player());
+        let y = h / 2. - 24.;
+        self.button(r(w / 2. - 24., y, 48., 48.), if paused { icons::PLAY } else { icons::PAUSE }, "", false, |a| a.pause());
+        self.button(r(w / 2. - 84., y + 3., 42., 42.), icons::BACK10, "", false, |a| a.nudge(-10.));
+        self.button(r(w / 2. + 42., y + 3., 42., 42.), icons::FWD10, "", false, |a| a.nudge(10.));
+        let bar = r(16., h - 30., w - 32., 22.);
+        self.g.fill(r(bar.x, bar.y + 9., bar.w, 4.), 2., C(0xffffff, 0.25));
+        if dur > 0. { self.g.fill(r(bar.x, bar.y + 9., bar.w * (time / dur).clamp(0., 1.) as f32, 4.), 2., ACC); }
+        self.slider(bar, |a, f, done| if let Some(p) = &mut a.pl { let to = f as f64 * p.dur; p.seek_to = Some(to); p.moved = Instant::now(); if done { a.seek(to); } });
     }
     /// The half circle on the right edge, and the list of episodes behind it.
     fn panel_ui(&mut self) {
@@ -1239,7 +1281,7 @@ impl App {
     fn all_subs(&self) -> Vec<Sub> {
         let Some(p) = &self.pl else { return vec![] };
         let mut v: Vec<Sub> = p.tracks.iter().filter(|t| t.kind == "sub" && t.ext.is_none())
-            .map(|t| Sub { lang: lang_ar(&t.lang), code: t.lang.clone(), label: t.title.clone(), source: "مدمجة".into(), on: t.on, id: Some(t.id), url: String::new(), rank: 0 }).collect();
+            .map(|t| Sub { lang: lang_ar(&t.lang), code: t.lang.clone(), label: t.title.clone(), source: "مدمجة".into(), on: t.on && p.ai.is_none(), id: Some(t.id), url: String::new(), rank: 0 }).collect();
         let c = self.core.read();
         let places = order_subs(&self.cfg, &c.ctx.profile.addons);
         let at = |id: &str| places.iter().position(|p| p.0 == id).unwrap_or(usize::MAX);
@@ -1256,6 +1298,10 @@ impl App {
             }
         }
         v.sort_by_key(|s| s.rank);
+        if self.cfg.ai_sub > 0 && self.ai_track().is_some() {
+            let s = Sub { lang: lang_ar("ara"), code: "ara".into(), label: "ترجمة متزامنة من الإنجليزية".into(), source: "AI".into(), on: p.ai.is_some(), id: None, url: crate::ai::MARK.into(), rank: 0 };
+            v.insert(0, s);
+        }
         v
     }
     fn subs_menu(&mut self) {
@@ -1310,7 +1356,7 @@ impl App {
         if none || self.hov(a) { self.g.fill(a, 10., C(0xffffff, if none { 0.14 } else { 0.07 })); }
         self.g.text("بدون ترجمة", r(a.x + 50., a.y, a.w - 62., a.h), t(16., W::Bold, HI).mid());
         if none { self.g.icon(icons::CHECK, a.x + 26., a.y + 21., 17., HI, false); }
-        self.hit(a, |a| { if let Some(m) = &a.mpv { m.set("sid", "no"); } if let Some(p) = &mut a.pl { p.sub_done = true; p.own = None; p.cue.clear(); } });
+        self.hit(a, |a| { a.ai_stop(); if let Some(m) = &a.mpv { m.set("sid", "no"); } if let Some(p) = &mut a.pl { p.sub_done = true; p.own = None; p.cue.clear(); } });
         for (i, (name, code, n)) in langs.into_iter().enumerate() {
             let a = r(right.x, right.y + (i + 1) as f32 * 46. - off, rw, 42.);
             if a.bottom() < right.y || a.y > right.bottom() { continue }
@@ -1343,6 +1389,7 @@ impl App {
             self.hit(a, move |a| {
                 match s.id {
                     Some(id) => {
+                        a.ai_stop();
                         if let Some(p) = &mut a.pl { p.sub_done = true; p.own = None; p.cue.clear(); p.seen.clear(); }
                         if let Some(m) = &a.mpv { m.set("sid", &id.to_string()); }
                     }
@@ -1380,6 +1427,15 @@ impl App {
                 let id = t.id.to_string();
                 items.push((lang_ar(&t.lang), t.title.clone(), t.on, Some(t.lang.clone()), std::rc::Rc::new(move |a| if let Some(m) = &a.mpv { m.set("aid", &id) })));
             }
+        } else if menu == Menu::Sleep {
+            let now = self.sleep;
+            for m in [0u32, 15, 30, 45, 60, 90] {
+                let on = match now { None => m == 0, Some(Sleep::At(_, x)) => x == m, _ => false };
+                let left = match now { Some(Sleep::At(t, _)) if on => clock(t.saturating_duration_since(Instant::now()).as_secs_f64()), _ => String::new() };
+                let name = if m == 0 { crate::lang::tl("إيقاف").to_string() } else { crate::lang::pick(format!("بعد {m} دقيقة"), format!("In {m} minutes")) };
+                items.push((name, left, on, None, std::rc::Rc::new(move |a| { a.sleep = (m > 0).then(|| Sleep::At(Instant::now() + std::time::Duration::from_secs(m as u64 * 60), m)); a.menu(Menu::None); })));
+            }
+            items.push(("مع نهاية الحلقة".into(), String::new(), now == Some(Sleep::Episode), None, std::rc::Rc::new(|a| { a.sleep = Some(Sleep::Episode); a.menu(Menu::None); })));
         } else {
             for v in [0.5, 0.75, 1., 1.25, 1.5, 1.75, 2.] { items.push((if v == 1. { "عادية".into() } else { format!("{v}×") }, String::new(), (speed - v).abs() < 0.01, None, std::rc::Rc::new(move |a| a.set_speed(v)))); }
         }
@@ -1389,7 +1445,7 @@ impl App {
         self.g.stroke(b, 18., LINE, 1.);
         self.hit(b, |_| {});
         self.g.mirror(crate::lang::en().then_some(b.x + b.right()));
-        self.g.text(if menu == Menu::Audio { "الصوت" } else { "سرعة التشغيل" }, r(b.x + 20., b.y + 14., b.w - 40., 34.), t(21., W::Black, HI));
+        self.g.text(if menu == Menu::Audio { "الصوت" } else if menu == Menu::Sleep { "مؤقت النوم" } else { "سرعة التشغيل" }, r(b.x + 20., b.y + 14., b.w - 40., 34.), t(21., W::Black, HI));
         let area = r(b.x + 10., b.y + 56., b.w - 20., b.h - 66.);
         let off = self.scroll("menu", area, items.len() as f32 * 44., false);
         self.clip(area);
@@ -1400,7 +1456,8 @@ impl App {
             let mut x = 12.;
             if let Some(l) = lang { self.flag_at(&l, r(a.x + 10., a.y + 10., 32., 22.)); x = 52.; }
             let y = if on { self.g.icon(icons::CHECK, a.right() - 20., a.y + 21., 17., HI, false); 40. } else { 12. };
-            self.g.text(&l, r(a.x + 180., a.y, a.w - 180. - y, a.h), t(16., W::Bold, HI).mid());
+            let side = if menu == Menu::Sleep { 90. } else { 180. };
+            self.g.text(&l, r(a.x + side, a.y, a.w - side - y, a.h), t(16., W::Bold, HI).mid());
             self.g.text(&s, r(a.x + x, a.y, 150., a.h), t(13., W::Medium, DIM).body().left().mid());
             self.hit(a, move |a| f(a));
         }

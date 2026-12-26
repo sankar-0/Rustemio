@@ -27,9 +27,21 @@ pub const LINE: C = C(0xffffff, 0.1);
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Page { Home, Discover, Library, Calendar, Addons, Settings, Search, Details, List }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Field { Search, AddonUrl, TmdbKey, Cue }
+pub enum Field { Search, AddonUrl, TmdbKey, Cue, Email, Pass }
 #[derive(Clone, PartialEq)]
-pub enum Modal { None, Login, Addon, Ask(String, Rc<Descriptor>) }
+pub enum Modal { None, Login, Addon, Ask(String, Rc<Descriptor>),
+    /// Add-ons used before signing in that the account does not have.
+    Keep(Rc<Vec<Descriptor>>),
+}
+/// Signing in: through the browser instead of here, waiting for an answer, turned down.
+#[derive(Default)]
+pub struct Login { pub web: bool, pub busy: bool, pub bad: bool,
+    /// Add-ons and settings from before.
+    pub before: Option<(Vec<Descriptor>, Settings)>,
+}
+/// When playing stops by itself.
+#[derive(Clone, Copy, PartialEq)]
+pub enum Sleep { At(Instant, u32), Episode }
 
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(default)]
@@ -101,9 +113,14 @@ pub struct Cfg {
     pub country: String,
     /// Tell about updates; beta ones too; and the version the user has put off.
     pub up_note: bool, pub beta: bool, pub up_seen: String,
+    /// The file's English subtitle turned into Arabic: 0 off, 1 offered in the menu, 2 by itself.
+    pub ai_sub: u8,
+    /// Open stremio:// links, which is what "Install" on the add-on sites is.
+    pub links: bool,
+    pub sleep_btn: bool, pub mini_btn: bool, pub lucky: bool,
 }
 impl Default for Cfg {
-    fn default() -> Self { Cfg { quality: 1080, torrent: 1, arabic: false, tmdb_key: String::new(), scale: 100, volume: 100., auto_fallback: true, torrents: false, theme: "midnight".into(), preload: 2, pick: 400, buffer: 80, cache_gb: 2, poster: 100, look: Default::default(), motion: true, start: 0, sub: Default::default(), skip: 0, jump: false, lang: "en".into(), open: 0, on_top: false, accent: 0, titles: true, speed: 1., auto_full: false, fit: 0, fine: false, hide: 3, wheel_vol: true, vol_max: 150, even: false, no_sdh: false, ask_sub: false, sub_order: vec![], sub_from: String::new(), ask_src: false, same_src: true, src_first: false, card_play: false, services: true, sets: true, set_row: true, cast: true, similar: true, offers: true, country: "SA".into(), up_note: true, beta: false, up_seen: String::new() } }
+    fn default() -> Self { Cfg { quality: 1080, torrent: 1, arabic: false, tmdb_key: String::new(), scale: 100, volume: 100., auto_fallback: true, torrents: false, theme: "midnight".into(), preload: 2, pick: 400, buffer: 80, cache_gb: 2, poster: 100, look: Default::default(), motion: true, start: 0, sub: Default::default(), skip: 0, jump: false, lang: "en".into(), open: 0, on_top: false, accent: 0, titles: true, speed: 1., auto_full: false, fit: 0, fine: false, hide: 3, wheel_vol: true, vol_max: 150, even: false, no_sdh: false, ask_sub: false, sub_order: vec![], sub_from: String::new(), ask_src: false, same_src: true, src_first: false, card_play: false, services: true, sets: true, set_row: true, cast: true, similar: true, offers: true, country: "SA".into(), up_note: true, beta: false, up_seen: String::new(), ai_sub: 1, links: true, sleep_btn: true, mini_btn: true, lucky: true } }
 }
 
 #[derive(Default, Debug)]
@@ -143,7 +160,11 @@ pub struct App {
     hover_card: Option<(String, Instant, bool)>, card_seen: bool,
     pub rows: Vec<Row>, pub ar_rows: Vec<Row>, pub cont: Rc<Vec<Rc<Card>>>, pub search_rows: Vec<Row>, pub found: Vec<Rc<Card>>, pub story: Vec<Rc<Card>>, pub story_on: u8, pub story_first: bool, pub looking: bool, pub art_at: Option<(String, Instant)>, pub query: String, search_at: Option<Instant>,
     pub disc: Rc<Vec<Rc<Card>>>, pub lib: Rc<Vec<Rc<Card>>>, pub det: Det, pub season: u32, pub show_src: bool,
-    pub hero: usize, pub hero_at: Instant, addons_seen: Vec<url::Url>, pub toast: Option<(String, Instant)>, pub up: crate::update::Updates, pub tx: mpsc::Sender<Job>, jobs: mpsc::Receiver<Job>,
+    pub hero: usize, pub hero_at: Instant, addons_seen: Vec<url::Url>, pub toast: Option<(String, Instant)>, pub up: crate::update::Updates,
+    pub login: Login, pub sleep: Option<Sleep>, warm_home: bool,
+    /// Where the window was, and its style, before it became the small player.
+    pub mini: Option<(windows::Win32::UI::WindowsAndMessaging::WINDOWPLACEMENT, isize)>,
+    pub tx: mpsc::Sender<Job>, jobs: mpsc::Receiver<Job>,
     pub link_poll: Option<Instant>, pub fullscreen: Option<windows::Win32::UI::WindowsAndMessaging::WINDOWPLACEMENT>, pub active: bool, pub addons_tab: u8, pub quit: bool, pub set_tab: u8, pub want_full: bool, pub full_ours: bool, pub sure: bool, pub last_hash: Option<String>, play_at: Option<(String, String, String, u64)>,
     pub extra: crate::pages::Extra, pub lists: HashMap<String, crate::pages::Listing>, pub list: String, pub sets: Rc<Vec<Rc<Card>>>, pub sets_asked: bool, pub det_len: f32, pub src_q: u32, pub src_menu: bool, pub src_rest: Option<(String, Instant)>, pub sub_drag: Option<(String, f32)>, pub sub_top: f32, pub origin: (String, &'static str), pub played: HashMap<String, crate::pages::Last>,
 }
@@ -273,7 +294,7 @@ impl App {
             hover_card: None, card_seen: false,
             rows: vec![], ar_rows: vec![], cont: Default::default(), search_rows: vec![], found: vec![], story: vec![], story_on: 0, story_first: false, looking: false, art_at: None, query: String::new(), search_at: None,
             disc: Default::default(), lib: Default::default(), det: Det::default(), season: 1, show_src: false,
-            hero: 0, hero_at: now, addons_seen: vec![], toast: None, up: Default::default(), tx, jobs, link_poll: None, fullscreen: None, active: true, addons_tab: 0, quit: false, set_tab: 7, want_full: false, full_ours: false, sure: false, last_hash: None, cfg,
+            hero: 0, hero_at: now, addons_seen: vec![], toast: None, up: Default::default(), login: Login::default(), sleep: None, mini: None, warm_home: false, tx, jobs, link_poll: None, fullscreen: None, active: true, addons_tab: 0, quit: false, set_tab: 7, want_full: false, full_ours: false, sure: false, last_hash: None, cfg,
             extra: Default::default(), lists: HashMap::new(), list: String::new(), sets: Default::default(), sets_asked: false, det_len: 780., src_q: 0, src_menu: false, src_rest: None, sub_drag: None, sub_top: 0., origin: Default::default(), played: load("sources").ok().flatten().unwrap_or_default(),
             play_at: std::env::var("RUSTEMIO_PLAY").ok().and_then(|s| { let v: Vec<&str> = s.split(' ').collect(); Some((v.first()?.to_string(), v.get(1)?.to_string(), v.get(2)?.to_string(), v.get(3)?.parse().ok()?)) }),
         };
@@ -359,7 +380,7 @@ impl App {
         }
     }
     pub fn back(&mut self) {
-        if self.modal != Modal::None { self.modal = Modal::None; self.link_poll = None; return }
+        if self.modal != Modal::None { self.modal = Modal::None; self.link_poll = None; self.focus = None; self.texts.remove(&Field::Pass); return }
         if self.pl.is_some() { self.close_player(); return }
         if self.show_src && self.page == Page::Details && !(self.det.eps.is_empty() && self.cfg.src_first) { self.show_src = false; return }
         let Some((p, d)) = self.stack.pop() else { if self.page != Page::Home { self.show(Page::Home) } return };
@@ -482,6 +503,62 @@ impl App {
         } else if q.starts_with("http") {
             if let Ok(s) = serde_json::from_value::<Stream>(serde_json::json!({ "url": q, "name": q })) { self.texts.remove(&Field::Search); self.play_raw(s, "رابط مباشر".into()); }
         } else { self.search_now(); }
+    }
+    /// A stremio:// link clicked in the browser. An add-on is only shown; installing it is up to the user.
+    pub fn open_link(&mut self, s: &str) {
+        if !self.cfg.links { return }
+        match crate::links::read(s) {
+            crate::links::Link::Addon(u) => {
+                if self.pl.as_ref().is_some_and(|p| !p.paused) { self.pause(); }
+                self.ask_addon(&u);
+            }
+            crate::links::Link::Title { ty, id, video } => { self.close_player(); self.modal = Modal::None; self.open(&ty, &id, None, false); if let Some(v) = video { self.pick_source(&v); } }
+            crate::links::Link::Nothing => {}
+        }
+        self.dirty = true;
+    }
+    pub fn sign_in(&mut self) {
+        let get = |f| self.texts.get(&f).map(|s| s.trim().to_string()).unwrap_or_default();
+        let (email, password) = (get(Field::Email), self.texts.get(&Field::Pass).cloned().unwrap_or_default());
+        if email.is_empty() || password.is_empty() || self.login.busy { return }
+        (self.login.busy, self.login.bad, self.focus) = (true, false, None);
+        self.enter(stremio_core::types::api::AuthRequest::Login { email, password, facebook: false });
+    }
+    fn enter(&mut self, how: stremio_core::types::api::AuthRequest) {
+        let p = self.core.read().ctx.profile.clone();
+        self.login.before = Some((p.addons, p.settings));
+        self.core.send(Action::Ctx(ActionCtx::Authenticate(how)));
+    }
+    pub fn sign_out(&mut self) {
+        self.login.before = Some((vec![], self.core.read().ctx.profile.settings.clone()));
+        self.core.send(Action::Ctx(ActionCtx::Logout));
+    }
+    /// The account has its own list of add-ons; settings stay as they were in the app.
+    fn signed_in(&mut self) {
+        (self.modal, self.link_poll, self.login.busy, self.focus) = (Modal::None, None, false, None);
+        self.texts.remove(&Field::Pass);
+        let now = self.core.read().ctx.profile.addons.clone();
+        let own = now.iter().filter(|a| !a.flags.official).count();
+        self.say(crate::lang::pick(format!("دخلت حسابك، ووصلت {own} من إضافاتك"), format!("Signed in. {own} of your add-ons came over")));
+        if let Some((old, set)) = self.login.before.take() {
+            self.settings(|s| *s = set);
+            let left: Vec<Descriptor> = old.into_iter().filter(|a| !a.flags.official && !a.flags.protected && !now.iter().any(|n| n.transport_url == a.transport_url)).collect();
+            if !left.is_empty() && !self.core.read().ctx.profile.addons_locked { self.modal = Modal::Keep(Rc::new(left)); }
+        }
+    }
+    /// Anything from the lists on hand.
+    pub fn surprise(&mut self) {
+        let all: Vec<Rc<Card>> = self.disc.iter().cloned().chain(self.rows.iter().flat_map(|r| r.cards.iter().cloned())).filter(|c| !c.watched && matches!(c.ty.as_str(), "movie" | "series") && c.id != self.det.id).collect();
+        if all.is_empty() { return self.say("ما فيه نتائج") }
+        let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0);
+        let c = all[(n / 100) as usize % all.len()].clone();
+        self.open(&c.ty, &c.id, None, false);
+    }
+    fn tick_sleep(&mut self) {
+        if let Some(Sleep::At(t, _)) = self.sleep && Instant::now() >= t {
+            self.sleep = None;
+            if self.pl.is_some() { self.close_player(); self.say("انتهى مؤقت النوم"); }
+        }
     }
     pub fn ask_addon(&mut self, link: &str) {
         let link = link.trim().replace("stremio://", "https://");
@@ -641,13 +718,15 @@ impl App {
         if self.search_at.is_some_and(|t| t.elapsed().as_millis() > 320) { self.search_at = None; self.search_now(); self.dirty = true; }
         if self.link_poll.is_some_and(|t| t.elapsed().as_millis() > 2000) { self.poll_link(); }
         // For measuring: RUSTEMIO_PLAY="series tt1 tt1:1:1 4000" plays that, 4 s after the start.
-        if let Some(p) = self.play_at.clone() && self.t0.elapsed().as_millis() as u64 > p.3 { self.play_at = None; let v = Some(p.2).filter(|v| !v.is_empty()); self.open(&p.0, &p.1, v, true); }
+        if let Some(p) = self.play_at.clone() && self.t0.elapsed().as_millis() as u64 > p.3 { self.play_at = None; if p.0 == "url" { self.texts.insert(Field::Search, p.1.clone()); return self.submit_search() } let v = Some(p.2).filter(|v| !v.is_empty()); self.open(&p.0, &p.1, v, true); }
         self.load_sets();
         self.find_origin();
         self.race_tick();
         self.tick_player();
         self.tick_preload();
         self.tick_update();
+        self.tick_sleep();
+        self.tick_warm();
         if self.toast.as_ref().is_some_and(|t| t.1.elapsed().as_secs() > 4) { self.toast = None; self.dirty = true; }
         if self.page == Page::Home && self.pl.is_none() && self.active && self.hero_at.elapsed().as_secs() >= 9 { self.hero += 1; self.hero_at = Instant::now(); self.dirty = true; }
         // Hand memory back once nothing has played for a while.
@@ -655,18 +734,25 @@ impl App {
             if self.mpv.is_some() && self.pre.is_none() && self.mpv_idle.elapsed().as_secs() > 45 { self.mpv = None; }
             if self.server.running() && self.server.last_used.is_some_and(|t| t.elapsed().as_secs() > 180) { self.server.stop(); }
         }
-        if let Some((id, at, done)) = self.hover_card.clone() && !done && at.elapsed().as_millis() > 160 {
+        if let Some((id, at, done)) = self.hover_card.clone() && !done && at.elapsed().as_millis() > 80 {
             self.hover_card = Some((id.clone(), at, true));
             if let Some((ty, id)) = id.split_once('\n') { self.prefetch(ty, id, None); }
         }
+    }
+    /// The titles most likely to be opened next have their sources looked up right after the start.
+    fn tick_warm(&mut self) {
+        if self.warm_home || self.cfg.preload == 0 || self.cont.is_empty() || self.t0.elapsed().as_millis() < 1500 { return }
+        self.warm_home = true;
+        for c in self.cont.iter().take(3) { self.prefetch(&c.ty, &c.id, c.video.as_deref()); }
     }
     fn on_event(&mut self, e: Event) {
         match e {
             Event::AddonInstalled { .. } => { self.modal = Modal::None; self.say("تم تثبيت الإضافة"); self.load_addons(); }
             Event::AddonUninstalled { .. } => { self.say("تم حذف الإضافة"); self.load_addons(); }
-            Event::UserAuthenticated { .. } => { self.modal = Modal::None; self.link_poll = None; self.say("تم تسجيل الدخول"); }
-            Event::UserLoggedOut { .. } => self.say("تم تسجيل الخروج"),
-            Event::Error { error, .. } => {
+            Event::UserAuthenticated { .. } => self.signed_in(),
+            Event::UserLoggedOut { .. } => { if let Some((_, set)) = self.login.before.take() { self.settings(|s| *s = set); } self.say("تم تسجيل الخروج") }
+            Event::Error { error, source } => {
+                if matches!(*source, Event::UserAuthenticated { .. }) { (self.login.busy, self.login.bad, self.login.before) = (false, true, None); self.dirty = true; }
                 let s = format!("{error:?}");
                 eprintln!("core error: {s}");
                 if s.contains("AddonAlreadyInstalled") { self.modal = Modal::None; self.say("الإضافة مثبتة من قبل"); }
@@ -681,7 +767,7 @@ impl App {
         self.link_poll = Some(Instant::now());
         let token = match &self.core.read().auth_link.data { Some(Loadable::Ready(d)) => Some(d.auth_key.clone()), _ => None };
         match token {
-            Some(token) => { self.link_poll = None; self.core.send(Action::Ctx(ActionCtx::Authenticate(AuthRequest::LoginWithToken { token }))); }
+            Some(token) => { self.link_poll = None; self.enter(AuthRequest::LoginWithToken { token }); }
             None => self.core.send_to(CoreField::AuthLink, Action::Link(ActionLink::ReadData)),
         }
     }
@@ -810,7 +896,8 @@ impl App {
         self.g.fill(a, a.h / 2., C(0xffffff, if on { 0.14 } else { 0.08 }));
         if on { self.g.stroke(a, a.h / 2., C(0xffffff, 0.55), 1.2); }
         self.g.icon(icon, a.right() - 24., a.y + a.h / 2., 19., if on { HI } else { MUTED }, false);
-        let s = self.texts.get(&f).cloned().unwrap_or_default();
+        let mut s = self.texts.get(&f).cloned().unwrap_or_default();
+        if f == Field::Pass { s = "•".repeat(s.chars().count()); }
         let inner = r(a.x + 18., a.y, a.w - 62., a.h);
         let st = t(16., W::Medium, HI).body().mid().verbatim();
         if s.is_empty() { self.g.text(hint, inner, T { c: DIM, own: true, ..st }); }
@@ -961,6 +1048,7 @@ impl App {
         self.focus = None;
         if let Some(h) = self.hits.iter().rev().find(|h| h.0.has(p)).cloned() { h.1(self); }
     }
+    pub fn over_button(&self, p: (f32, f32)) -> bool { self.hits.iter().any(|h| h.0.has(p)) || self.sliders.iter().any(|s| s.0.has(p)) }
     pub fn over_hit(&self) -> bool { self.hits.iter().rev().find(|h| h.0.has(self.mouse)).is_some_and(|h| h.0.w < self.g.w * 0.8 || h.0.h < 100.) || self.sliders.iter().any(|s| s.0.has(self.mouse)) }
     pub fn char(&mut self, c: char) {
         let Some(f) = self.focus else { return };
@@ -987,7 +1075,11 @@ impl App {
                     Field::AddonUrl => { let u = self.texts.remove(&f).unwrap_or_default(); self.ask_addon(&u); }
                     Field::TmdbKey => self.save_tmdb(),
                     Field::Cue => self.focus = None,
+                    Field::Email => self.focus = Some(Field::Pass),
+                    Field::Pass => self.sign_in(),
                 },
+                VK_TAB if f == Field::Email => self.focus = Some(Field::Pass),
+                VK_TAB if f == Field::Pass => self.focus = Some(Field::Email),
                 VK_ESCAPE => self.focus = None,
                 VK_A if ctrl => self.sel_all = true,
                 VK_V if ctrl => {

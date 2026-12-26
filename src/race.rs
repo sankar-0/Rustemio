@@ -139,7 +139,7 @@ impl App {
     pub fn race_hover(&mut self, s: &Src) {
         let Some(h) = hash_of(&s.stream) else { return };
         if self.src_rest.as_ref().is_none_or(|r| r.0 != h) { self.src_rest = Some((h, Instant::now())); return }
-        if self.src_rest.as_ref().is_some_and(|r| r.1.elapsed().as_millis() < 150) { self.animating = true; return }
+        if self.src_rest.as_ref().is_some_and(|r| r.1.elapsed().as_millis() < 70) { self.animating = true; return }
         let Some(r) = self.race.as_mut().filter(|r| Some(&r.video) == self.det.video.as_ref() && self.cfg.ask_src) else { return self.warm_source(s, true) };
         if let Some(l) = r.lanes.iter_mut().find(|l| hash_of(&l.src.stream).as_ref() == Some(&h)) { l.hot = true; return }
         if r.lanes.len() > 20 { return }
@@ -171,8 +171,8 @@ impl App {
                 if l.ready_at.is_none() && l.state.load(Relaxed) == READY { l.ready_at = Some(Instant::now()); eprintln!("race: source {} ready after {} ms", i + 1, r.at.elapsed().as_millis()); }
                 continue;
             }
-            // Four swarms at once; more join only while those stay silent.
-            if !r.lanes[i].hot && (few && r.lanes.iter().filter(|l| l.task.is_some()).count() >= 5 || running >= 4 && r.last.elapsed().as_secs_f32() < 1. || running >= 6) { continue }
+            // Five swarms at once; more join only while those stay silent.
+            if !r.lanes[i].hot && (few && r.lanes.iter().filter(|l| l.task.is_some()).count() >= 7 || running >= 5 && r.last.elapsed().as_secs_f32() < 0.8 || running >= 7) { continue }
             let l = &mut r.lanes[i];
             let (url, create) = match &l.src.stream.source {
                 StreamSource::Torrent { .. } => {

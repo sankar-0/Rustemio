@@ -50,7 +50,7 @@ Several sources are tried at once and the first one that really delivers plays. 
 <td width="50%" valign="top">
 
 ### Subtitles your way
-Font, colour, size, height, outline, shadow and box. Drag your subtitle sources into order, and fix timing by picking the line you just heard.
+Font, colour, size, height, outline, shadow and box. Drag your subtitle sources into order, and fix timing by picking the line you just heard. If the file only has English inside, AI turns it into Arabic while you watch, already in sync.
 
 </td>
 </tr>
@@ -64,7 +64,7 @@ Type a title in any spelling, in English or Arabic. Forgot the name? Describe th
 <td valign="top">
 
 ### Made for binge watching
-Skip intros and recaps, jump to the next episode, and open the episode list without leaving the player.
+Skip intros and recaps, jump to the next episode, and open the episode list without leaving the player. Shrink the video to a small window, or set a sleep timer.
 
 </td>
 </tr>
@@ -72,7 +72,7 @@ Skip intros and recaps, jump to the next episode, and open the episode list with
 <td valign="top">
 
 ### More than a list
-Browse by streaming service, film series or cast, and see where a title is streaming in your country.
+Browse by streaming service, film series or cast, and see where a title is streaming in your country. Sign in with Stremio to bring your add-ons, or press Install on an add-on site.
 
 </td>
 <td valign="top">
@@ -109,6 +109,7 @@ The installer is not code signed, so Windows may warn about an unknown publisher
 | <kbd>Enter</kbd> | Skip intro, or next episode | <kbd>[</kbd> <kbd>]</kbd> | Speed |
 | <kbd>E</kbd> | Episode list | <kbd>M</kbd> | Mute |
 | <kbd>N</kbd> | Next episode | <kbd>F</kbd> | Full screen |
+| <kbd>P</kbd> | Mini player | <kbd>T</kbd> | Sleep timer |
 
 ## Privacy
 
@@ -119,6 +120,7 @@ Settings, library and sign-in stay in the `data` folder beside the app. Some fea
 | Title search | IMDb, TMDB and your add-ons get the search text |
 | Story search | Wikipedia gets the text; Arabic text may go to Google Translate |
 | Services, similar titles, where to watch | JustWatch gets the title and your country code |
+| AI Arabic subtitles | Google Translate gets the text of the English subtitle |
 | Skip intro | introdb.app and theintrodb.org get the IMDb id, season and episode |
 | Updates | GitHub is asked for the list of releases |
 

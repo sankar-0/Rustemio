@@ -16,6 +16,18 @@ pub fn comma() -> &'static str { pick("، ", ", ") }
 
 static MAP: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| WORDS.iter().copied().collect());
 const WORDS: &[(&str, &str)] = &[
+    // subtitles translated live, links, account, small extras
+    ("خدمة الترجمة ما ترد، نعرض الإنجليزية لين ترجع", "The translation service is not answering. Showing English until it is back"), ("ترجمة متزامنة من الإنجليزية", "Synced, from English"),
+    ("ترجمة المدمجة للعربي بالذكاء الاصطناعي", "AI Arabic from embedded English"), ("إذا الملف فيه ترجمة إنجليزية مدمجة تتحول عربي بنفس توقيتها. النص يترجم عن طريق ترجمة قوقل", "Embedded English subtitles become Arabic with the same timing. The text goes through Google Translate"),
+    ("من القائمة", "From the menu"),
+    ("زر Install في مواقع الإضافات", "Install buttons on add-on sites"), ("إذا ضغطت Install في موقع إضافات ستريميو، تنفتح الإضافة هنا بدل ستريميو", "Install on Stremio add-on sites opens the add-on here instead of in Stremio"),
+    ("بحساب ستريميو حقك، وتجي معه إضافاتك ومكتبتك", "With your Stremio account. Your add-ons and library come along"), ("البريد الإلكتروني", "Email"), ("كلمة المرور", "Password"),
+    ("ما ضبط الدخول. تأكد من البريد وكلمة المرور والنت", "Could not sign in. Check your email, password and connection"), ("دخول", "Sign in"), ("من المتصفح", "Use the browser"),
+    ("سجلت في ستريميو بقوقل أو فيسبوك أو أبل؟ ادخل من المتصفح", "Joined Stremio with Google, Facebook or Apple? Use the browser"),
+    ("تضيفها لحسابك؟", "Add these to your account?"), ("هذي الإضافات كانت في التطبيق وما هي في حسابك. إذا ضفتها تطلع لك في ستريميو بعد", "These add-ons were in the app but are not in your account. Once added they show up in Stremio too"), ("أضفها", "Add them"), ("لا", "No"),
+    ("مؤقت النوم", "Sleep timer"), ("انتهى مؤقت النوم", "Sleep timer ended"), ("زر في المشغل يوقف المشاهدة بعد مدة أو مع نهاية الحلقة", "A player button that stops playback after a while or when the episode ends"), ("مع نهاية الحلقة", "When the episode ends"),
+    ("المشغل المصغّر", "Mini player"), ("زر في المشغل يخلي الفيديو نافذة صغيرة فوق باقي البرامج", "A player button that keeps the video in a small window above other apps"),
+    ("فاجئني", "Surprise me"), ("زر في صفحة استكشف يفتح لك عمل عشوائي", "A button on Discover that opens a random title"),
     // updates
     ("التحديثات", "Updates"), ("تحديث جديد", "Update available"), ("نسخة بيتا جديدة", "New beta available"), ("حدّث الآن", "Update now"), ("وش الجديد", "What's new"), ("بعدين", "Later"),
     ("ما كمل التحميل، حاول مرة ثانية", "The download did not finish, try again"), ("نحمّل التحديث، ويفتح لك التطبيق من جديد أول ما يخلص", "Downloading. The app reopens by itself when it is done"),
@@ -141,7 +153,7 @@ mod tests {
     fn all_texts_have_english() {
         let ar = |s: &str| s.chars().any(|c| ('\u{600}'..='\u{6ff}').contains(&c));
         let mut missing = vec![];
-        for (file, src) in [("app", include_str!("app.rs")), ("design", include_str!("design.rs")), ("gfx", include_str!("gfx.rs")), ("mpv", include_str!("mpv.rs")), ("pages", include_str!("pages.rs")), ("player", include_str!("player.rs")), ("server", include_str!("server.rs")), ("subs", include_str!("subs.rs")), ("views", include_str!("views.rs"))] {
+        for (file, src) in [("ai", include_str!("ai.rs")), ("app", include_str!("app.rs")), ("design", include_str!("design.rs")), ("gfx", include_str!("gfx.rs")), ("mpv", include_str!("mpv.rs")), ("pages", include_str!("pages.rs")), ("player", include_str!("player.rs")), ("server", include_str!("server.rs")), ("subs", include_str!("subs.rs")), ("views", include_str!("views.rs"))] {
             for line in src.split("#[cfg(test)]").next().unwrap().lines() {
                 // Both languages side by side already, or Arabic on purpose.
                 if line.contains("pick(") || line.contains("// ar") { continue }

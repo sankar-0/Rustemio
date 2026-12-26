@@ -139,6 +139,18 @@ static class Work {
         }
     }
     /// Removes only what the installer put there, and the app's own data folder when asked to.
+    /// stremio:// links go back to whoever had them before the app (src/links.rs).
+    static void Links() {
+        const string root = @"Software\Classes\stremio", open = root + @"\shell\open\command";
+        string before;
+        using (var k = Registry.CurrentUser.OpenSubKey(open, true)) {
+            var now = k == null ? null : k.GetValue("") as string;
+            if (now == null || now.IndexOf("rustemio.exe", StringComparison.OrdinalIgnoreCase) < 0) return;
+            before = k.GetValue("RustemioBefore") as string;
+            if (before != null) { k.SetValue("", before); k.DeleteValue("RustemioBefore", false); }
+        }
+        if (before == null) Registry.CurrentUser.DeleteSubKeyTree(root, false);
+    }
     public static void Uninstall(string dir, bool purge) {
         dir = Path.GetFullPath(dir).TrimEnd('\\');
         if (!File.Exists(Path.Combine(dir, "uninstall.exe"))) throw new Exception(Say.It("ما لقينا Rustemio في هذا المجلد", "Rustemio is not in this folder"));
@@ -157,6 +169,7 @@ static class Work {
             if (at != null && !string.Equals(at, dir, StringComparison.OrdinalIgnoreCase)) return;
         }
         foreach (var l in new[] { MenuLink, DesktopLink }) if (File.Exists(l)) File.Delete(l);
+        Links();
         Registry.CurrentUser.DeleteSubKeyTree(Key, false);
     }
 }
