@@ -1,0 +1,227 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod app; mod ar; mod design; mod env; mod extra; mod gfx; mod icons; mod img; mod index; mod lang; mod logos; mod model; mod mpv; mod pages; mod player; mod race; mod search; mod server; mod skip; mod subs; mod update; mod views;
+
+use app::*;
+use std::{cell::RefCell, sync::atomic::Ordering, time::{Duration, Instant}};
+use windows::{
+    Win32::{
+        Foundation::*, Graphics::{Dwm::*, Gdi::*},
+        System::{DataExchange::*, LibraryLoader::GetModuleHandleW, Memory::*, Power::*},
+        UI::{HiDpi::*, Input::KeyboardAndMouse::*, Shell::ShellExecuteW, WindowsAndMessaging::*},
+    },
+    core::*,
+};
+
+enum In { Move(f32, f32), Down(f32, f32), Up(f32, f32), Wheel(f32), Key(VIRTUAL_KEY, bool), Char(char), Size, Back, Minimized, Leave }
+thread_local! {
+    static APP: RefCell<Option<App>> = const { RefCell::new(None) };
+    static Q: RefCell<Vec<In>> = const { RefCell::new(vec![]) };
+}
+
+pub fn open_url(u: &str) {
+    if u.starts_with("http://") || u.starts_with("https://") { unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(u), None, None, SW_SHOWNORMAL); } }
+}
+pub fn open_folder(p: &std::path::Path) { unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(p.as_os_str()), None, None, SW_SHOWNORMAL); } }
+pub fn on_top(a: &App) {
+    let z = if a.cfg.on_top { HWND_TOPMOST } else { HWND_NOTOPMOST };
+    unsafe { let _ = SetWindowPos(a.hwnd, Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+}
+pub fn clipboard() -> String {
+    unsafe {
+        if OpenClipboard(None).is_err() { return String::new() }
+        let s = GetClipboardData(13).ok().map(|h| {
+            let g = HGLOBAL(h.0);
+            let p = GlobalLock(g) as *const u16;
+            let s = if p.is_null() { String::new() } else { PCWSTR(p).to_string().unwrap_or_default() };
+            let _ = GlobalUnlock(g);
+            s
+        }).unwrap_or_default();
+        let _ = CloseClipboard();
+        s
+    }
+}
+fn client(h: HWND) -> (u32, u32) { let mut c = RECT::default(); unsafe { let _ = GetClientRect(h, &mut c); } (c.right as u32, c.bottom as u32) }
+fn scale(h: HWND, cfg: &Cfg) -> f32 { unsafe { GetDpiForWindow(h) as f32 / 96. * cfg.scale as f32 / 100. } }
+pub fn rescale(a: &mut App) {
+    let (w, h) = client(a.hwnd);
+    if w == 0 || h == 0 { return }
+    let s = scale(a.hwnd, &a.cfg);
+    if let Err(e) = a.g.resize(w, h, s) { eprintln!("resize: {e}"); }
+    unsafe { let _ = SetWindowPos(a.video, None, 0, 0, w as i32, h as i32, SWP_NOZORDER | SWP_NOACTIVATE); }
+    a.dirty = true;
+}
+pub fn apply_theme(a: &mut App) {
+    let p = gfx::theme(&a.cfg.theme);
+    let bgr = (p.bg & 255) << 16 | p.bg & 0xff00 | p.bg >> 16;
+    let dark = BOOL((p.id != "light") as i32);
+    unsafe {
+        let _ = DwmSetWindowAttribute(a.hwnd, DWMWA_USE_IMMERSIVE_DARK_MODE, &dark as *const _ as _, 4);
+        let _ = DwmSetWindowAttribute(a.hwnd, DWMWA_CAPTION_COLOR, &bgr as *const _ as _, 4);
+    }
+    a.dirty = true;
+}
+pub fn show_video(a: &mut App, on: bool) {
+    unsafe {
+        let _ = ShowWindow(a.video, if on { SW_SHOWNA } else { SW_HIDE });
+        SetThreadExecutionState(if on { ES_CONTINUOUS | ES_DISPLAY_REQUIRED | ES_SYSTEM_REQUIRED } else { ES_CONTINUOUS });
+    }
+}
+pub fn toggle_fullscreen(a: &mut App) {
+    unsafe {
+        let style = GetWindowLongPtrW(a.hwnd, GWL_STYLE);
+        let frame = WS_OVERLAPPEDWINDOW.0 as isize;
+        if let Some(p) = a.fullscreen.take() {
+            SetWindowLongPtrW(a.hwnd, GWL_STYLE, style | frame);
+            let _ = SetWindowPlacement(a.hwnd, &p);
+            let _ = SetWindowPos(a.hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_FRAMECHANGED);
+        } else {
+            let mut p = WINDOWPLACEMENT { length: size_of::<WINDOWPLACEMENT>() as u32, ..Default::default() };
+            let _ = GetWindowPlacement(a.hwnd, &mut p);
+            let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+            let _ = GetMonitorInfoW(MonitorFromWindow(a.hwnd, MONITOR_DEFAULTTONEAREST), &mut m);
+            a.fullscreen = Some(p);
+            SetWindowLongPtrW(a.hwnd, GWL_STYLE, style & !frame);
+            let q = m.rcMonitor;
+            let _ = SetWindowPos(a.hwnd, None, q.left, q.top, q.right - q.left, q.bottom - q.top, SWP_NOZORDER | SWP_FRAMECHANGED);
+        }
+    }
+    rescale(a);
+}
+
+/// Applies queued input, advances state and draws if anything changed. Returns whether to keep animating.
+fn pump() -> bool {
+    APP.with(|slot| {
+        let Ok(mut slot) = slot.try_borrow_mut() else { return false };
+        let Some(a) = slot.as_mut() else { return false };
+        let k = 1. / a.g.scale;
+        for i in Q.with(|q| std::mem::take(&mut *q.borrow_mut())) {
+            match i {
+                In::Move(x, y) => a.mouse_move((x * k, y * k)),
+                In::Down(x, y) => { a.mouse = (x * k, y * k); a.mouse_down((x * k, y * k)) }
+                In::Up(x, y) => a.mouse_up((x * k, y * k)),
+                In::Wheel(d) => { a.wheel += d; a.dirty = true }
+                In::Key(v, c) => a.key(v, c),
+                In::Char(c) => a.char(c),
+                In::Size => rescale(a),
+                In::Back => a.back(),
+                In::Leave => { a.mouse = (-1., -1.); a.dirty = true }
+                In::Minimized => if a.core.read().ctx.profile.settings.pause_on_minimize && let Some(m) = &a.mpv { m.set("pause", "yes") },
+            }
+        }
+        if std::mem::take(&mut a.want_full) && a.fullscreen.is_none() { toggle_fullscreen(a); }
+        a.tick();
+        let visible = unsafe { !IsIconic(a.hwnd).as_bool() };
+        if visible && (a.dirty || a.animating) && let Err(e) = a.draw() { eprintln!("draw: {e}"); a.animating = false; }
+        visible && (a.animating || a.dirty)
+    })
+}
+
+extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
+    let push = |i: In| Q.with(|q| q.borrow_mut().push(i));
+    let (x, y) = ((l.0 & 0xffff) as i16 as f32, (l.0 >> 16 & 0xffff) as i16 as f32);
+    unsafe {
+        match m {
+            WM_MOUSEMOVE => {
+                let _ = TrackMouseEvent(&mut TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: h, dwHoverTime: 0 });
+                push(In::Move(x, y))
+            }
+            // Scripted tests post mouse messages while the real pointer is elsewhere.
+            WM_MOUSELEAVE_ => if std::env::var_os("RUSTEMIO_TEST").is_none() { push(In::Leave) },
+            WM_LBUTTONDOWN => { SetCapture(h); push(In::Down(x, y)) }
+            WM_LBUTTONUP => { let _ = ReleaseCapture(); push(In::Up(x, y)) }
+            WM_MOUSEWHEEL => push(In::Wheel((w.0 >> 16) as i16 as f32 / 120.)),
+            WM_XBUTTONUP => push(In::Back),
+            WM_KEYDOWN => push(In::Key(VIRTUAL_KEY(w.0 as u16), GetKeyState(VK_CONTROL.0 as i32) < 0)),
+            WM_CHAR => if let Some(c) = char::from_u32(w.0 as u32) { push(In::Char(c)) },
+            WM_SIZE => {
+                if w.0 as u32 == SIZE_MINIMIZED { push(In::Minimized) } else { push(In::Size) }
+                pump();
+            }
+            WM_DPICHANGED => {
+                let q = &*(l.0 as *const RECT);
+                let _ = SetWindowPos(h, None, q.left, q.top, q.right - q.left, q.bottom - q.top, SWP_NOZORDER | SWP_NOACTIVATE);
+                push(In::Size);
+            }
+            WM_ERASEBKGND => return LRESULT(1),
+            WM_TIMER | WM_APP => {}
+            WM_GETMINMAXINFO => { (*(l.0 as *mut MINMAXINFO)).ptMinTrackSize = POINT { x: 940, y: 600 }; return LRESULT(0) }
+            WM_SETCURSOR if l.0 & 0xffff == HTCLIENT as isize => {
+                let (hide, hand) = APP.with(|a| a.try_borrow().ok().and_then(|a| a.as_ref().map(|a| (a.cursor_hidden(), a.over_hit()))).unwrap_or_default());
+                SetCursor(if hide { None } else { LoadCursorW(None, if hand { IDC_HAND } else { IDC_ARROW }).ok() });
+                return LRESULT(1);
+            }
+            WM_DESTROY => { PostQuitMessage(0); return LRESULT(0) }
+            _ => return DefWindowProcW(h, m, w, l),
+        }
+        LRESULT(0)
+    }
+}
+#[allow(non_upper_case_globals)]
+const WM_MOUSELEAVE_: u32 = 0x02A3;
+
+fn main() -> Result<()> {
+    let t0 = Instant::now();
+    unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        let inst: HINSTANCE = GetModuleHandleW(None)?.into();
+        let class = w!("Rustemio");
+        // Second launch: bring the first window forward instead of sharing its data files.
+        if std::env::var_os("RUSTEMIO_DATA").is_none() && let Ok(old) = FindWindowW(class, None) {
+            if IsIconic(old).as_bool() { let _ = ShowWindow(old, SW_RESTORE); }
+            let _ = SetForegroundWindow(old);
+            return Ok(());
+        }
+        let icon = LoadImageW(None, &HSTRING::from(env::exe_dir().join("rustemio.ico").as_os_str()), IMAGE_ICON, 0, 0, LR_LOADFROMFILE | LR_DEFAULTSIZE).map(|h| HICON(h.0)).unwrap_or_default();
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst, lpszClassName: class, hIcon: icon, ..Default::default() });
+        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(DefWindowProcW_), hInstance: inst, lpszClassName: w!("RustemioVideo"), hbrBackground: HBRUSH(GetStockObject(BLACK_BRUSH).0), ..Default::default() });
+        let cfg: Cfg = env::load("rustemio").ok().flatten().unwrap_or_default();
+        lang::set(cfg.lang == "en");
+        let dpi = GetDpiForSystem() as i32;
+        let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        let (ww, wh) = ((1360 * dpi / 96).min(sw * 95 / 100), (820 * dpi / 96).min(sh * 90 / 100));
+        // Test runs stay off the screen and leave the keyboard alone.
+        let quiet = std::env::var_os("RUSTEMIO_TEST").is_some();
+        let hwnd = CreateWindowExW(WS_EX_NOREDIRECTIONBITMAP, class, w!("Rustemio"), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, if quiet { -6000 } else { (sw - ww) / 2 }, (sh - wh) / 2, ww, wh, None, None, Some(inst), None)?;
+        // The taskbar and docks enlarge whatever they are given, so both icons are handed over large.
+        for (kind, px) in [(ICON_BIG, 256), (ICON_SMALL, 128)] { if let Ok(i) = LoadImageW(None, &HSTRING::from(env::exe_dir().join("rustemio.ico").as_os_str()), IMAGE_ICON, px, px, LR_LOADFROMFILE) { SendMessageW(hwnd, WM_SETICON, Some(WPARAM(kind as usize)), Some(LPARAM(i.0 as isize))); } }
+        // Disabled: mouse and keyboard always go to the main window.
+        let video = CreateWindowExW(WINDOW_EX_STYLE(0), w!("RustemioVideo"), None, WS_CHILD | WS_DISABLED | WS_CLIPSIBLINGS, 0, 0, 16, 16, Some(hwnd), None, Some(inst), None)?;
+        env::HWND_MAIN.store(hwnd.0 as isize, Ordering::Relaxed);
+        let (w, h) = client(hwnd);
+        let g = gfx::Gfx::new(hwnd, w, h, scale(hwnd, &cfg))?;
+        let mut a = App::new(hwnd, video, g, cfg);
+        a.server.cache_gb = a.cfg.cache_gb;
+        // Ready before the first click.
+        if a.cfg.torrents { let _ = a.server.ensure(a.cfg.torrent); }
+        apply_theme(&mut a);
+        match a.cfg.start { 1 => a.page = Page::Discover, 2 => a.page = Page::Library, _ => {} }
+        APP.with(|s| *s.borrow_mut() = Some(a));
+        Q.with(|q| q.borrow_mut().push(In::Size));
+        pump();
+        let (open, top) = APP.with(|s| s.borrow().as_ref().map(|a| (a.cfg.open, a.cfg.on_top)).unwrap_or_default());
+        let _ = ShowWindow(hwnd, if quiet { SW_SHOWNOACTIVATE } else if open == 1 { SW_SHOWMAXIMIZED } else { SW_SHOW });
+        APP.with(|s| if let Some(a) = s.borrow_mut().as_mut() { if open == 2 { a.want_full = true; } if top { on_top(a); } });
+        eprintln!("window ready in {} ms", t0.elapsed().as_millis());
+        SetTimer(Some(hwnd), 1, 200, None);
+        let mut msg = MSG::default();
+        let mut busy = true;
+        'run: loop {
+            if !busy { let _ = MsgWaitForMultipleObjects(None, false, 1000, QS_ALLINPUT); }
+            while PeekMessageW(&mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+                if msg.message == WM_QUIT { break 'run }
+                let _ = TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            APP.with(|a| if let Some(a) = a.borrow_mut().as_mut() { a.shift = GetKeyState(VK_SHIFT.0 as i32) < 0; a.active = GetForegroundWindow() == hwnd; });
+            let t = Instant::now();
+            busy = pump();
+            // Present(1) paces us; this guards the case where it does not (occluded window).
+            if busy && t.elapsed() < Duration::from_millis(3) { std::thread::sleep(Duration::from_millis(5)); }
+        }
+    }
+    APP.with(|a| if let Some(mut a) = a.borrow_mut().take() { a.close_player(); a.server.stop(); a.save_cfg(); });
+    env::flush();
+    // Skip waiting on network tasks.
+    std::process::exit(0)
+}
+extern "system" fn DefWindowProcW_(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { unsafe { DefWindowProcW(h, m, w, l) } }

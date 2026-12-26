@@ -1,0 +1,216 @@
+//! Layouts: where navigation sits, how the home page opens, card shape, corners, and the episode list.
+use crate::{app::*, ar, gfx::*, icons, views::soon_at};
+use std::rc::Rc;
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+#[serde(default)]
+pub struct Look {
+    /// 0 labelled rail, 1 slim rail, 2 bar on top, 3 floating dock.
+    pub nav: u8,
+    /// 0 full width, 1 nearly full screen, 2 framed card, 3 none.
+    pub hero: u8,
+    pub wide: bool,
+    /// 0 sharp, 1 soft, 2 round, 3 rounder.
+    pub corners: u8,
+    /// Episodes in a strip along the bottom instead of a side list.
+    pub strip: bool,
+}
+impl Default for Look { fn default() -> Self { DESIGNS[0].1 } }
+const fn look(nav: u8, hero: u8, wide: bool, corners: u8, strip: bool) -> Look { Look { nav, hero, wide, corners, strip } }
+pub const DESIGNS: [(&str, Look); 6] = [
+    ("كلاسيكي", look(0, 0, false, 2, false)),
+    ("سينما", look(2, 1, true, 1, true)),
+    ("عائم", look(3, 2, false, 3, false)),
+    ("بسيط", look(1, 3, false, 0, false)),
+    ("مجلة", look(2, 2, false, 0, true)),
+    ("لوحة", look(1, 0, true, 1, false)),
+];
+
+impl App {
+    /// Width taken by navigation on the right.
+    pub fn nav(&self) -> f32 { match self.cfg.look.nav { 0 => 88., 1 => 64., _ => 0. } }
+    /// Room kept free at the bottom of scrolling pages, for the dock.
+    pub fn pad(&self) -> f32 { if self.cfg.look.nav == 3 { 92. } else { 0. } }
+    pub fn poster_h(&self) -> f32 { (if self.cfg.look.wide { 158. } else { 222. }) * self.cfg.poster as f32 / 100. }
+    /// Shape of a card in rows and grids.
+    pub fn shape(&self, aspect: f32) -> f32 { if self.cfg.look.wide && aspect < 1. { 16. / 9. } else { aspect } }
+    pub fn apply_corners(&self) { set_corners([0.28, 0.62, 1., 1.6][self.cfg.look.corners.min(3) as usize]) }
+
+    pub fn nav_bar(&mut self) {
+        let (w, h) = (self.g.w, self.g.h);
+        let items = [(Page::Home, icons::HOME, "الرئيسية"), (Page::Discover, icons::COMPASS, "استكشف"), (Page::Library, icons::LIBRARY, "مكتبتي"), (Page::Calendar, icons::CALENDAR, "التقويم"), (Page::Addons, icons::PUZZLE, "الإضافات"), (Page::Settings, icons::GEAR, "الإعدادات")];
+        let over = matches!(self.page, Page::Home | Page::Details);
+        let mut search = r((w - self.nav() - 460.) / 2., 18., 460., 44.);
+        match self.cfg.look.nav {
+            2 => {
+                if over { self.g.grad(r(0., 0., w, 110.), C(0x050506, 0.9), C(0x050506, 0.), false); }
+                self.g.icon(icons::MARK, w - 42., 40., 32., HI, true);
+                let mut x = w - 78.;
+                for (p, _, label) in items {
+                    let on = self.page == p;
+                    let tw = self.g.measure(label, 200., t(16., W::Bold, HI)).0;
+                    let a = r(x - tw - 22., 18., tw + 22., 44.);
+                    let k = self.anim(key("nav", p as usize), (on || self.hov(a)) as u8 as f32);
+                    self.g.text(label, a, t(16., W::Bold, if k > 0.5 { HI } else { C(0x9a9aa2, 1.) }).center().mid());
+                    let lw = (tw * 0.6) * if on { 1. } else { 0. };
+                    if on { self.g.fill(r(a.x + (a.w - lw) / 2., a.bottom() - 5., lw, 3.), 1.5, ACC); }
+                    self.hit(a, move |a| a.go(p));
+                    x -= tw + 24.;
+                }
+                let left = if self.stack.is_empty() { 130. } else { 184. };
+                search = r(left, 18., (x - left - 14.).clamp(120., 380.), 44.);
+                if !self.stack.is_empty() { self.button(r(126., 18., 44., 44.), icons::BACK, "", false, |a| a.back()); }
+            }
+            3 => {
+                let step = 78.;
+                let b = r((w - 6. * step - 20.) / 2., h - 82., 6. * step + 20., 66.);
+                self.g.fill(b.grow(1.), 33., C(0x050506, 0.6));
+                self.g.fill(b, 32., C(0x101012, 0.94));
+                self.g.stroke(b, 32., C(0xffffff, 0.12), 1.);
+                self.hit(b, |_| {});
+                for (i, (p, ic, label)) in items.into_iter().enumerate() {
+                    let a = r(b.right() - 10. - (i + 1) as f32 * step, b.y + 5., step, 56.);
+                    let on = self.page == p;
+                    let k = self.anim(key("nav", i), (on || self.hov(a)) as u8 as f32);
+                    if on { self.g.fill(a.grow(-2.), 26., ACC); }
+                    let c = if on { ONA } else if k > 0.5 { HI } else { C(0x9a9aa2, 1.) };
+                    self.g.icon(ic, a.x + a.w / 2., a.y + 20. - 3. * k * !on as u8 as f32, 21., c, false);
+                    self.g.text(label, r(a.x - 4., a.y + 33., a.w + 8., 20.), t(11.5, W::Bold, c).center());
+                    self.hit(a, move |a| a.go(p));
+                }
+            }
+            n => {
+                let nav = self.nav();
+                self.g.fill(r(w - nav, 0., nav, h), 0., C(0x050506, if over { 0.72 } else { 1. }));
+                self.g.icon(icons::MARK, w - nav / 2., 40., if n == 0 { 38. } else { 30. }, HI, true);
+                let step = ((h - 170.) / 6.).min(if n == 0 { 82. } else { 60. });
+                let top = if n == 0 { 90. } else { (h - 6. * step) / 2. };
+                for (i, (p, ic, label)) in items.into_iter().enumerate() {
+                    let a = r(w - nav + 8., top + i as f32 * step, nav - 16., step - 8.);
+                    let on = self.page == p;
+                    let h = self.hov(a);
+                    let k = self.anim(key("nav", i), (on || h) as u8 as f32);
+                    if on { self.g.fill(a, 16., C(0xffffff, 0.12)); }
+                    let c = if k > 0.5 { HI } else { C(0x9a9aa2, 1.) };
+                    self.g.icon(ic, a.x + a.w / 2., a.y + a.h * if n == 0 { 0.36 } else { 0.5 }, 23., c, false);
+                    if p == Page::Settings && self.has_update() { self.g.circle(a.x + a.w / 2. - 13., a.y + 12., 4.5, ACC); }
+                    if n == 0 { self.g.text(label, r(a.x - 6., a.y + a.h * 0.58, a.w + 12., 22.), t(12.5, W::Bold, c).center()); }
+                    else if h {
+                        let tw = self.g.measure(label, 200., t(15., W::Bold, HI)).0 + 28.;
+                        let q = r(a.x - tw - 10., a.y + a.h / 2. - 18., tw, 36.);
+                        self.g.fill(q, 12., ACC);
+                        self.g.text(label, q, t(15., W::Bold, ONA).center().mid());
+                    }
+                    self.hit(a, move |a| a.go(p));
+                }
+            }
+        }
+        if self.page != Page::Details { self.field(Field::Search, search, "ابحث بالاسم أو بوصف القصة، أو الصق رابطًا", icons::SEARCH); }
+        let user = self.core.read().ctx.profile.auth.is_some();
+        self.button(r(20., 18., 44., 44.), icons::FULL, "", false, crate::toggle_fullscreen);
+        self.button(r(72., 18., 44., 44.), icons::USER, "", user, |a| a.account());
+        if self.cfg.look.nav != 2 && !self.stack.is_empty() { self.button(r(w - self.nav() - 62., 18., 44., 44.), icons::BACK, "", false, |a| a.back()); }
+    }
+
+    /// Small drawing of a layout.
+    fn sketch(&self, a: R, l: Look) {
+        let (g, d, m) = (&self.g, C(0xffffff, 0.22), C(0xffffff, 0.42));
+        g.fill(a, 12., C(0x050506, 1.));
+        let (mut right, mut y) = (a.right() - 8., a.y + 8.);
+        match l.nav {
+            0 | 1 => { let nw = if l.nav == 0 { 16. } else { 9. }; g.fill(r(right - nw, a.y + 8., nw, a.h - 16.), 3., d); right -= nw + 6.; }
+            2 => { for i in 0..4 { g.fill(r(right - 18. - i as f32 * 23., y, 18., 5.), 2., if i == 0 { ACC } else { d }); } y += 12.; }
+            _ => {}
+        }
+        let left = a.x + 8.;
+        let w = right - left;
+        let hh = a.h * [0.42, 0.55, 0.4, 0.][l.hero.min(3) as usize];
+        let rad = [0., 2., 4., 7.][l.corners.min(3) as usize];
+        if hh > 0. {
+            let q = if l.hero == 2 { r(left + 5., y + 2., w - 10., hh - 4.) } else { r(left, y, w, hh) };
+            g.fill(q, rad, d);
+            g.fill(r(q.right() - 46., q.bottom() - 18., 40., 5.), 2., m);
+            g.fill(r(q.right() - 26., q.bottom() - 10., 20., 6.), rad.min(3.), ACC);
+            y += hh + 6.;
+        }
+        let cw = if l.wide { 34. } else { 17. };
+        let ch = if l.wide { 20. } else { 26. };
+        while y + ch * 0.6 < a.bottom() - 6. {
+            let mut x = right - cw;
+            while x >= left { g.fill(r(x, y, cw, ch.min(a.bottom() - 6. - y)), rad, m); x -= cw + 5.; }
+            y += ch + 6.;
+        }
+        if l.nav == 3 { g.fill(r(a.x + a.w / 2. - 36., a.bottom() - 17., 72., 11.), 5.5, C(0x17171a, 1.)); for i in 0..5 { g.circle(a.x + a.w / 2. - 24. + i as f32 * 12., a.bottom() - 11.5, 2.5, if i == 4 { ACC } else { HI }); } }
+    }
+    pub fn designs(&mut self, y: &mut f32) {
+        let w = self.g.w - self.nav();
+        self.g.text("تصاميم جاهزة", r(30., *y, w - 260., 28.), t(17., W::Bold, HI));
+        let tw = (w - 260. - 2. * 14.) / 3.;
+        let th = tw * 0.52;
+        for (i, (name, l)) in DESIGNS.into_iter().enumerate() {
+            let a = r(w - 230. - (i % 3 + 1) as f32 * tw - (i % 3) as f32 * 14., *y + 36. + (i / 3) as f32 * (th + 46.), tw, th);
+            let (on, h) = (self.cfg.look == l, self.hov(r(a.x, a.y, a.w, a.h + 34.)));
+            set_corners(1.);
+            self.sketch(a, l);
+            self.g.stroke(a, 12., C(0xffffff, if on { 1. } else if h { 0.5 } else { 0.14 }), if on { 2.5 } else { 1. });
+            self.apply_corners();
+            self.g.text(name, r(a.x, a.bottom() + 6., a.w, 26.), t(15., W::Bold, if on || h { HI } else { MUTED }).center());
+            self.hit(r(a.x, a.y, a.w, a.h + 34.), move |a| { a.cfg.look = l; a.save_cfg(); a.scrolls.retain(|k, _| k == "Settings"); });
+        }
+        *y += 36. + 2. * (th + 46.) + 4.;
+    }
+
+    /// Episodes as large cards along the bottom of the details page.
+    pub fn episode_strip(&mut self, top: f32, w: f32) {
+        let mut x = w - 40.;
+        let label = |s: u32| crate::lang::season(s);
+        for s in self.det.seasons.clone() { if x < 140. { break } x = self.pill(x, top, &label(s), s == self.season, move |a| { a.season = s; a.scrolls.remove("strip"); }); }
+        let eps: Vec<Rc<Ep>> = self.det.eps.iter().filter(|e| e.season == self.season).cloned().collect();
+        let names = if self.cfg.arabic { ar::episodes(&self.det.id) } else { Default::default() };
+        let spoil = self.core.read().ctx.profile.settings.hide_spoilers;
+        let (cw, ch) = (232., 130.);
+        let area = r(0., top + 44., w, ch + 62.);
+        let len = eps.len() as f32 * (cw + 16.) + 64.;
+        // Opens on the episode that comes next.
+        if !eps.is_empty() && !self.scrolls.contains_key("strip") {
+            let i = self.next_ep().and_then(|n| eps.iter().position(|e| e.id == n)).unwrap_or(0) as f32;
+            let o = (i * (cw + 16.)).min((len - w).max(0.));
+            self.scrolls.insert("strip".into(), (o, o));
+        }
+        if self.hov(area) && self.wheel != 0. && !self.shift { let d = -self.wheel * 260.; self.wheel = 0.; self.scroll_by("strip", d); }
+        let off = self.scroll("strip", area, len, true);
+        self.clip(area);
+        for (i, e) in eps.iter().enumerate() {
+            let a = r(w - 40. - cw - i as f32 * (cw + 16.) + off, area.y + 6., cw, ch);
+            if a.right() < 0. || a.x > w { continue }
+            let hv = self.hov(r(a.x, a.y, a.w, a.h + 50.));
+            if hv && !soon_at(e.date) { self.intend(&e.id); }
+            let n = names.get(&e.id);
+            let name = n.map(|n| n.name.clone()).filter(|n| !n.is_empty()).unwrap_or(e.name.clone());
+            self.g.fill(a, 12., C(0x1c1c20, 1.));
+            if !(spoil && !e.watched) { self.thumb(n.map(|n| n.thumb.clone()), e.thumb.clone(), a, 12., 460); }
+            if hv { self.g.fill(a, 12., C(0, 0.42)); self.g.stroke(a, 12., HI, 2.); self.g.circle(a.x + cw / 2., a.y + ch / 2., 24., ACC); self.g.icon(icons::PLAY, a.x + cw / 2. + 1., a.y + ch / 2., 22., ONA, true); }
+            if e.progress > 0. { let bw = (cw - 20.) * e.progress; self.g.fill(r(a.x + 10., a.bottom() - 11., cw - 20., 4.), 2., C(0, 0.6)); self.g.fill(r(a.right() - 10. - bw, a.bottom() - 11., bw, 4.), 2., ACC); }
+            self.g.text(&format!("{}. {name}", e.ep), r(a.x, a.bottom() + 7., cw, 24.), t(15., W::Bold, if e.watched { MUTED } else { HI }));
+            self.g.text(&e.date.map(|d| if soon_at(Some(d)) { crate::lang::airs(date_ar(d)) } else { date_ar(d) }).unwrap_or_default(), r(a.x, a.bottom() + 30., cw, 20.), t(12.5, W::Medium, DIM).body());
+            let id = e.id.clone();
+            self.hit(r(a.x, a.y, a.w, a.h + 50.), move |a| a.play(Some(id.clone())));
+            let (c1, c2) = (r(a.x + 8., a.y + 8., 30., 30.), r(a.x + 42., a.y + 8., 30., 30.));
+            if hv || e.watched {
+                self.g.circle(c1.x + 15., c1.y + 15., 13., if e.watched { ACC } else { C(0, 0.6) });
+                self.g.icon(icons::CHECK, c1.x + 15., c1.y + 15., 15., if e.watched { ONA } else { raw(0xffffff) }, false);
+                let (id, w8) = (e.id.clone(), e.watched);
+                self.hit(c1, move |a| a.mark_watched(&id, !w8));
+            }
+            if hv {
+                self.g.circle(c2.x + 15., c2.y + 15., 13., C(0, 0.6));
+                self.g.icon(icons::LIST, c2.x + 15., c2.y + 15., 15., raw(0xffffff), false);
+                let id = e.id.clone();
+                self.hit(c2, move |a| a.pick_source(&id));
+            }
+        }
+        self.unclip();
+        if !self.det.ready { self.g.spinner(w / 2., area.y + area.h / 2., 20., self.t0.elapsed().as_secs_f32()); self.animating = true; }
+    }
+}

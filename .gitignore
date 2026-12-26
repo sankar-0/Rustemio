@@ -1,0 +1,6 @@
+target/
+dist/
+data/
+engine/
+*.exe
+*.old*
