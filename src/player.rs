@@ -40,7 +40,7 @@ pub struct Pl {
     /// The embedded English subtitle is being turned into Arabic; `own` then stands for the result.
     pub ai: Option<crate::ai::Ai>,
     /// The embedded subtitle, read from the file itself, and what the engine shows of it.
-    pub reader: Option<crate::reader::Reader>, pub raw: String,
+    pub reader: Option<crate::reader::Reader>, pub fit: crate::fit::Match, pub raw: String,
     /// When the user asked for this title; stays when the source changes before the first picture.
     clicked: Instant,
     /// The file that the sync tab will need has been asked for.
@@ -204,7 +204,7 @@ impl App {
         Pl { phase: Phase::Find, visible: false, title, sub: String::new(), bg: None, logo: None, want: None, any: false, cur: None, queue: VecDeque::new(), tried: vec![], manual: false,
             since: now, begun: now, time: 0., dur: 0., cache: 0., paused: false, buffering: false, muted: false, tracks: vec![], speed: self.pl.as_ref().map_or(self.cfg.speed, |p| p.speed), scale: self.pl.as_ref().map_or(self.cfg.fit, |p| p.scale), sub_delay: 0.,
             menu: Menu::None, moved: now, sent: now, sub_done: false, sub_lang: None, next_closed: false, resume: 0., height: String::new(), seek_to: None,
-            was_ready: false, stall: now, stalls: 0, jumped_at: now, cue: String::new(), seen: vec![], mark: None, sub_tab: 0, native: false, segs: Segs::default(), chapters: Segs::default(), zone: 0, lead: 0., skipped: 0, ahead: false, jumped: false, early: false, own: None, ai: None, reader: None, raw: String::new(), clicked: now, sub_warm: false, asking: false, panel: false, seasons: false, flow: None, flow_at: now, noted: false, placed: (-1., -1.), heard: false, at: 0., peers: 0, again: 0, again_at: None }
+            was_ready: false, stall: now, stalls: 0, jumped_at: now, cue: String::new(), seen: vec![], mark: None, sub_tab: 0, native: false, segs: Segs::default(), chapters: Segs::default(), zone: 0, lead: 0., skipped: 0, ahead: false, jumped: false, early: false, own: None, ai: None, reader: None, fit: Default::default(), raw: String::new(), clicked: now, sub_warm: false, asking: false, panel: false, seasons: false, flow: None, flow_at: now, noted: false, placed: (-1., -1.), heard: false, at: 0., peers: 0, again: 0, again_at: None }
     }
     /// Sound languages to look for, the wanted one first: the setting, or else the title's own.
     fn sound(&self) -> String {
@@ -281,7 +281,7 @@ impl App {
         if self.cfg.even { o.push(("af", "lavfi=[dynaudnorm=f=250:g=15:p=0.9:m=8]".into())); }
         if !matches!(s.subtitles_background_color.get(7..), Some("00")) { o.push(("sub-border-style", "background-box".into())); }
         if let Ok(f) = std::env::var("RUSTEMIO_MPV_LOG") { o.push(("log-file", f)); }
-        match Mpv::new(self.video.0 as isize, &o) { Ok(m) => self.mpv = Some(m), Err(e) => { if let Some(p) = &mut self.pl { p.phase = Phase::Failed(e); } } }
+        match Mpv::new(self.video.0 as isize, &o) { Ok(m) => { self.mpv = Some(m); self.film_glass = None; self.over_sent.clear(); } Err(e) => { if let Some(p) = &mut self.pl { p.phase = Phase::Failed(e); } } }
     }
     /// Best source of this title/episode, chosen automatically.
     pub fn play(&mut self, video: Option<String>) {
@@ -490,11 +490,12 @@ impl App {
         (p.own, p.sub_warm, p.asking) = (None, false, false);
         p.ai = None;
         p.reader = None;
+        p.fit = Default::default();
         p.raw.clear();
         (p.flow, p.flow_at) = (None, Instant::now());
         p.lead = self.core.read().ctx.profile.settings.next_video_notification_duration as f64 / 1000.;
         p.tracks.clear();
-        if let Some(m) = &self.mpv { m.set("cache-pause-wait", "1"); m.set("sub-delay", "0"); m.set("sub-visibility", "no"); m.set("speed", &speed.to_string()); }
+        if let Some(m) = &self.mpv { m.set("cache-pause-wait", "1"); m.set("sub-delay", &self.cfg.sub_shift.to_string()); m.set("sub-visibility", "no"); m.set("speed", &speed.to_string()); }
         self.fit(fit);
     }
     /// Opens the same source again where it stood.
@@ -767,6 +768,7 @@ impl App {
                 if (p.buffering || p.seek_to.is_some()) && p.flow_at.elapsed().as_millis() > 600 && let (Some(b), Some(h)) = (self.server.url(), p.current()) { p.flow_at = Instant::now(); crate::race::ask_flow(b, h, self.tx.clone()); }
                 self.auto_subs();
                 self.tick_reader();
+                self.tick_fit();
                 self.tick_ai();
             }
             Phase::Failed(_) => {}
@@ -866,7 +868,7 @@ impl App {
                     p.raw = v.clone();
                     if !v.trim().is_empty() && std::env::var_os("RUSTEMIO_TEST").is_some() && let Some(r) = &p.reader { eprintln!("engine {:.2} {:?}, {:?} from the file's", p.time, v, r.off(&v, p.time)); }
                     if !v.trim().is_empty() && p.cue != v {
-                        let at = p.time - p.sub_delay;
+                        let at = p.time - p.sub_delay - self.cfg.sub_shift;
                         if !p.seen.iter().any(|c| c.text == v && (c.at - at).abs() < 6.) { let i = p.seen.partition_point(|c| c.at < at); p.seen.insert(i, Cue { at, end: at + 4., text: v.clone() }); }
                     }
                     if p.reader.as_ref().is_none_or(|r| !r.ok) && p.cue != v { p.cue = v; redraw = true; }
@@ -991,7 +993,7 @@ impl App {
             VK_SPACE | VK_K => self.pause(),
             VK_LEFT => self.nudge(-step), VK_RIGHT => self.nudge(step),
             VK_UP => self.vol(self.cfg.volume + 5.), VK_DOWN => self.vol(self.cfg.volume - 5.),
-            VK_M => self.mute(), VK_S => self.menu(Menu::Subs), VK_A => self.menu(Menu::Audio), VK_N => self.play_next(), VK_E => { let on = self.pl.as_ref().is_some_and(|p| !p.panel); self.set_panel(on) } VK_RETURN => self.skip_now(), VK_G | VK_Y => self.mark_heard(),
+            VK_M => self.mute(), VK_S => self.menu(Menu::Subs), VK_A => self.menu(Menu::Audio), VK_N => self.play_next(), VK_E => { let on = self.pl.as_ref().is_some_and(|p| !p.panel); self.set_panel(on) } VK_RETURN => self.skip_now(), VK_G | VK_Y => self.mark_heard(), VK_Z => self.shift_sub(-0.1), VK_X => self.shift_sub(0.1),
             VK_OEM_4 => self.set_speed(speed - 0.25), VK_OEM_6 => self.set_speed(speed + 0.25),
             VK_ESCAPE => {
                 let exit = self.core.read().ctx.profile.settings.esc_exit_fullscreen;
@@ -1096,8 +1098,7 @@ impl App {
         let (m, up) = if self.cfg.look.float { (20., 14.) } else { (0., 0.) };
         if m > 0. {
             let b = r(24., h - 126., w - 48., 104.);
-            self.g.fill(b, 24., C(0x101012, 0.86));
-            self.g.stroke(b, 24., C(0xffffff, 0.12), 1.);
+            self.sheet(b, 24., C(0x101012, 0.86));
             self.hit(b, |_| {});
         }
         let bar = r(32. + m, h - 104. - up, w - 64. - 2. * m, 28.);
@@ -1294,8 +1295,7 @@ impl App {
             3 if !closed => {
                 let Some(v) = self.core.read().player.next_video.clone() else { return };
                 let b = r(32., self.g.h - 260., 350., 124.);
-                self.g.fill(b, 16., C(0x101012, 0.96));
-                self.g.stroke(b, 16., LINE, 1.);
+                self.sheet(b, 16., C(0x101012, 0.96));
                 self.hit(b, |_| {});
                 self.g.mirror(crate::lang::en().then_some(b.x + b.right()));
                 self.g.text("انتهت الحلقة؟ التالية", r(b.x + 18., b.y + 12., b.w - 36., 24.), t(14., W::Bold, MUTED));
@@ -1352,8 +1352,7 @@ impl App {
         let w = 640f32.min(self.g.w - 56.);
         let h = (self.g.h - 200.).min(560.);
         let b = r(self.g.w - 28. - w, self.g.h - self.osd_h() - h, w, h);
-        self.g.fill(b, 18., C(0x0d0d0f, 0.97));
-        self.g.stroke(b, 18., LINE, 1.);
+        self.sheet(b, 18., C(0x0d0d0f, 0.97));
         self.hit(b, |_| {});
         self.g.mirror(crate::lang::en().then_some(b.x + b.right()));
         let tab = self.pl.as_ref().map(|p| p.sub_tab).unwrap_or(0);
@@ -1450,8 +1449,7 @@ impl App {
         if menu == Menu::Sources {
             let (w, h) = (480f32.min(self.g.w - 56.), (self.g.h - 200.).min(620.));
             let b = r(self.g.w - 28. - w, self.g.h - self.osd_h() - h, w, h);
-            self.g.fill(b, 18., C(0x0d0d0f, 0.97));
-            self.g.stroke(b, 18., LINE, 1.);
+            self.sheet(b, 18., C(0x0d0d0f, 0.97));
             self.hit(b, |_| {});
             self.g.mirror(crate::lang::en().then_some(b.x + b.right()));
             return self.sources(b);
@@ -1469,8 +1467,7 @@ impl App {
         }
         let bh = (items.len() as f32 * 44. + 70.).min(self.g.h - 230.);
         let b = r(self.g.w - 400., self.g.h - self.osd_h() - bh, 372., bh);
-        self.g.fill(b, 18., C(0x0d0d0f, 0.97));
-        self.g.stroke(b, 18., LINE, 1.);
+        self.sheet(b, 18., C(0x0d0d0f, 0.97));
         self.hit(b, |_| {});
         self.g.mirror(crate::lang::en().then_some(b.x + b.right()));
         self.g.text(if menu == Menu::Audio { "الصوت" } else { "سرعة التشغيل" }, r(b.x + 20., b.y + 14., b.w - 40., 34.), t(21., W::Black, HI));

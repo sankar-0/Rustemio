@@ -320,7 +320,7 @@ impl App {
     /// An embedded subtitle only gives up its lines as they pass, so an add-on's file in the same language stands in for it.
     fn cues_now(&mut self) -> (Option<Rc<Vec<Cue>>>, bool, Option<(String, String)>) {
         let Some(p) = &self.pl else { return (None, false, None) };
-        if let Some(o) = &p.own { let u = o.0.clone(); return (self.load_cues(&u), true, None) }
+        if let Some(o) = &p.own { let u = o.0.clone(); return (self.matched(&u).or_else(|| self.load_cues(&u)), true, None) }
         let Some(t) = p.tracks.iter().find(|t| t.kind == "sub" && t.on) else { return (Some(Rc::new(vec![])), false, None) };
         let (seen, lang) = (Rc::new(p.seen.clone()), t.lang.clone());
         if let Some(u) = t.ext.clone() { return (self.load_cues(&u), true, None) }
@@ -371,8 +371,8 @@ impl App {
     /// Picks the line that belongs to this moment. True when it changed.
     pub fn own_cue(&mut self) -> bool {
         let Some(p) = &mut self.pl else { return false };
-        let t = p.seek_to.unwrap_or(p.time) - p.sub_delay;
-        let s = if let Some(o) = &p.own { self.cues.get(&o.0).and_then(|c| c.as_ref()).map(|c| line_at(c, t)).unwrap_or_default() }
+        let t = p.seek_to.unwrap_or(p.time) - p.sub_delay - self.cfg.sub_shift;
+        let s = if let Some(o) = &p.own { p.fit.done.as_ref().filter(|d| d.0 == o.0).and_then(|d| d.1.as_ref()).or(self.cues.get(&o.0).and_then(|c| c.as_ref())).map(|c| line_at(c, t)).unwrap_or_default() }
             // An embedded one: by the times in the file, or what the engine says while a line is still on its way.
             else if let Some(r) = p.reader.as_ref().filter(|r| r.ok) { if r.misses(t) { p.raw.clone() } else { line_at(&r.lines, t) } } else { return false };
         if s == p.cue { return false }
@@ -402,8 +402,15 @@ impl App {
     pub fn set_delay(&mut self, d: f64) {
         let Some(p) = &mut self.pl else { return };
         p.sub_delay = (d * 100.).round() / 100.;
-        if p.ai.is_none() && let Some(m) = &self.mpv { m.set("sub-delay", &p.sub_delay.to_string()); }
+        if p.ai.is_none() && let Some(m) = &self.mpv { m.set("sub-delay", &(p.sub_delay + self.cfg.sub_shift).to_string()); }
         self.own_cue();
+        self.dirty = true;
+    }
+    /// A small step for what is being watched: earlier below zero, later above.
+    pub fn shift_sub(&mut self, d: f64) {
+        let Some(now) = self.pl.as_ref().map(|p| p.sub_delay + d) else { return };
+        self.set_delay(now);
+        self.say(format!("{} {}", crate::lang::pick("تأخير الترجمة", "Subtitle delay"), crate::lang::secs((now * 100.).round() / 100.)));
     }
     pub fn sync_tab(&mut self, b: R) {
         let (cues, whole, file) = self.cues_now();
@@ -413,7 +420,8 @@ impl App {
         let (delay, time) = (p.sub_delay, p.time);
         let mark = moment(p.mark, time, p.paused, whole);
         // What to do, then the moment the choice is measured against.
-        self.g.text("ابحث عن الجملة اللي سمعتها واضغطها، ويتعدل التأخير لحاله", r(b.x, b.y, b.w, 26.), t(15., W::Medium, MUTED).body());
+        let fitted = p.own.as_ref().is_some_and(|o| self.matched(&o.0).is_some());
+        self.g.text(if fitted { "الترجمة مضبوطة على توقيت الملف. إذا بقى فرق، حرّكها من تحت" } else { "ابحث عن الجملة اللي سمعتها واضغطها، ويتعدل التأخير لحاله" }, r(b.x, b.y, b.w, 26.), t(15., W::Medium, MUTED).body());
         self.g.text(&format!("{} {}", crate::lang::pick("اللحظة", "Moment"), stamp_ar(mark)), r(b.x, b.y, 130., 26.), t(14., W::Bold, HI).left().body());
         self.button(r(b.x, b.y + 32., 158., 40.), "", "سمعتها الآن", true, |a| a.mark_heard());
         self.field(Field::Cue, r(b.x + 168., b.y + 32., b.w - 168., 40.), "اكتب كلمة، مثل: شكرا", icons::SEARCH);
@@ -436,7 +444,8 @@ impl App {
                 for (i, c) in v.iter().enumerate() {
                     let a = r(list.x, list.y + i as f32 * 46. - off, list.w, 42.);
                     if a.bottom() < list.y || a.y > list.bottom() { continue }
-                    let shown = time >= c.at + delay && time < c.end + delay;
+                    let on = delay + self.cfg.sub_shift;
+                    let shown = time >= c.at + on && time < c.end + on;
                     let h = self.hov(a);
                     if h || i == near { self.g.fill(a, 10., C(0xffffff, if h { 0.13 } else { 0.06 })); }
                     let gap = mark - c.at - delay;
@@ -461,7 +470,7 @@ impl App {
         let y = b.bottom() - 40.;
         self.g.text(&format!("{} {}", crate::lang::pick("التأخير", "Delay"), crate::lang::secs(delay)), r(b.right() - 150., y, 150., 38.), t(16., W::Bold, HI).mid());
         let mut x = b.right() - 160.;
-        for (l, d) in [("+0.5", 0.5), ("+0.1", 0.1), ("−0.1", -0.1), ("−0.5", -0.5)] { self.button(r(x - 62., y, 58., 38.), "", l, false, move |a| { let c = a.pl.as_ref().map(|p| p.sub_delay).unwrap_or(0.); a.set_delay(c + d); }); x -= 64.; }
+        for (l, d, w) in [("+0.5", 0.5, 58.), ("أأخر شوي", 0.1, 102.), ("أبكر شوي", -0.1, 102.), ("−0.5", -0.5, 58.)] { self.button(r(x - w, y, w, 38.), "", l, false, move |a| { let c = a.pl.as_ref().map(|p| p.sub_delay).unwrap_or(0.); a.set_delay(c + d); }); x -= w + 6.; }
         self.button(r(b.x, y, 92., 38.), "", "تصفير", false, |a| a.set_delay(0.));
     }
 }

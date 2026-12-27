@@ -29,36 +29,40 @@ impl App {
         let (w, h) = (self.g.w - self.nav(), self.g.h);
         let style = self.cfg.look.hero;
         let hero_h = match style { 0 => (h * 0.6).clamp(380., 640.), 1 => (h * 0.84).clamp(420., 1100.), 2 => (h * 0.56).clamp(350., 600.) + 104., _ => 130. };
-        let rows: Vec<Row> = {
-            let mut v = vec![];
-            if !self.cont.is_empty() { v.push(Row { key: "cont".into(), title: "أكمل المشاهدة".into(), cards: self.cont.clone(), ..Default::default() }); }
-            v.extend(self.rows.iter().take(2).cloned());
-            if self.cfg.sets && !self.sets.is_empty() { v.push(Row { key: "sets".into(), title: "سلاسل الأفلام".into(), cards: self.sets.clone(), ..Default::default() }); }
-            v.extend(self.ar_rows.iter().cloned());
-            v.extend(self.rows.iter().skip(2).cloned());
-            v
-        };
-        let row_h = self.row_h();
+        let hero_h = if style < 3 { (hero_h * self.cfg.look.tall).min(h * 1.1) } else { hero_h };
+        // Only what is switched on and has something to show; with its place in the page.
         let first = hero_h - if style == 2 { 0. } else { 40. };
-        // The services come right under what is being watched.
-        let (band, above) = (if self.cfg.services { 156. } else { 0. }, !self.cont.is_empty() as usize);
-        let y0 = first + band;
-        let sy = first + above as f32 * row_h;
-        let off = self.scroll("Home", r(0., 0., w, h), y0 + rows.len() as f32 * row_h + 30. + self.pad(), false);
-        match style { 0 | 1 => self.hero_view(r(0., -off * 0.6, self.g.w, hero_h), off), 2 => self.hero_view(r(30., 82. - off, w - 60., hero_h - 104.), off), _ => {} }
-        if self.cfg.services && sy - off + 150. > 0. && sy - off < h { self.services(sy - off, w); }
-        for (i, row) in rows.iter().enumerate() {
-            let y = first + if i >= above { band } else { 0. } + i as f32 * row_h - off;
-            if y > h || y + row_h < 0. { continue }
-            self.row(row, y, w);
+        let mut at = first;
+        let wide = self.cfg.look.wide;
+        let mut rows: Vec<(Row, f32, f32, bool)> = vec![];
+        for q in self.all_rows() {
+            let id = crate::studio::row_id(&q);
+            if !self.row_on(&id) || (id != "services" && q.cards.is_empty() && !q.loading) { continue }
+            let alt = self.cfg.rows_alt.contains(&id);
+            self.cfg.look.wide = wide != alt;
+            let rh = if id == "services" { 156. } else { self.row_h() };
+            self.cfg.look.wide = wide;
+            rows.push((q, at, rh, alt));
+            at += rh;
         }
-        if rows.is_empty() { self.g.spinner(w / 2., h * 0.8, 20., self.t0.elapsed().as_secs_f32()); self.animating = true; }
+        let off = self.scroll("Home", r(0., 0., w, h), at + 30. + self.pad(), false);
+        match style { 0 | 1 => self.hero_view(r(0., -off * 0.6, self.g.w, hero_h), off), 2 => self.hero_view(r(30., 82. - off, w - 60., hero_h - 104.), off), _ => {} }
+        for (q, top, rh, alt) in &rows {
+            let y = top - off;
+            if y > h || y + rh < 0. { continue }
+            if q.key == "services" { self.services(y, w); continue }
+            self.cfg.look.wide = wide != *alt;
+            self.row(q, y, w);
+            self.cfg.look.wide = wide;
+        }
+        if rows.iter().all(|q| q.0.cards.is_empty()) { self.g.spinner(w / 2., h * 0.8, 20., self.t0.elapsed().as_secs_f32()); self.animating = true; }
         // Later rows are requested only when scrolled near.
-        let near = ((off + h - y0) / row_h).max(0.) as usize + 4;
+        // The add-ons are asked in their own order, so a row moved to the top brings those before it along.
+        let near = rows.iter().filter(|q| q.1 < off + h * 2.2 && q.0.more.is_some()).map(|q| q.0.index + 1).max().unwrap_or(4);
         let (have, all) = { let c = self.core.read(); (c.board.catalogs.iter().take_while(|p| p.first().is_some_and(|p| p.content.is_some())).count(), c.board.catalogs.len()) };
         if have < all && near > have {
             use stremio_core::runtime::msg::ActionCatalogsWithExtra::LoadRange;
-            self.core.send_to(CoreField::Board, Action::CatalogsWithExtra(LoadRange(have..(near + 2).min(all))));
+            self.core.send_to(CoreField::Board, Action::CatalogsWithExtra(LoadRange(have..near.min(all).max(have + 1))));
         }
     }
     pub fn row_h(&self) -> f32 { self.poster_h() + if self.cfg.look.air == 2 { 132. } else { 104. } }
@@ -73,7 +77,15 @@ impl App {
         if n + 1 < pick.len() && let Some(u) = &pick[n + 1].bg { let _ = self.img.get(u, px); }
         let framed = a.x > 0.;
         let k = self.anim(key("hero", self.hero), 1.);
-        if let Some((b, f)) = c.bg.as_ref().and_then(|u| self.img.get(u, px)) { self.g.image(&b, a, if framed { 26. } else { 0. }, f.min(k), true); if f < 1. { self.animating = true; } }
+        if let Some((b, f)) = c.bg.as_ref().and_then(|u| self.img.get(u, px)) {
+            self.mood_want = Some(b.tint);
+            // The picture comes to rest from a little closer.
+            let e = (self.hero_at.elapsed().as_secs_f32() / 1.5).min(1.);
+            let z = if self.cfg.look.settle && self.cfg.motion && !framed { 0.035 * (1. - e).powi(3) } else { 0. };
+            if z > 0.0006 { self.clip(a); self.g.image(&b, r(a.x - a.w * z, a.y - a.h * z, a.w * (1. + 2. * z), a.h * (1. + 2. * z)), 0., f.min(k), true); self.unclip(); self.animating = true; }
+            else { self.g.image(&b, a, if framed { 26. } else { 0. }, f.min(k), true); }
+            if f < 1. { self.animating = true; }
+        }
         self.g.grad(a, C(BG.0, 0.25), C(BG.0, 0.), false);
         self.g.grad(r(a.x, a.y + a.h * 0.35, a.w, a.h * 0.65 + 1.), C(BG.0, 0.), BG, false);
         let mid = self.cfg.look.mid;
@@ -108,7 +120,21 @@ impl App {
         if mid { right = cx + 155.; }
         self.button(r(right - 150., y, 150., 50.), icons::PLAY, "شاهد", true, move |a| a.open(&c1.ty, &c1.id, None, true));
         self.button(r(right - 310., y, 150., 50.), "", "التفاصيل", false, move |a| a.open(&c2.ty, &c2.id, None, false));
-        for i in 0..pick.len() {
+        let small = self.cfg.look.thumbs && !mid && right - 330. - a.x > 520. && !self.studio;
+        if small {
+            // Four at a time, the one on show among them.
+            let (tw, th, from) = (108., 61., n / 4 * 4);
+            for (j, i) in (from..(from + 4).min(pick.len())).enumerate() {
+                let q = r(a.x + 30. + (3 - j) as f32 * (tw + 10.), y - 11., tw, th);
+                let e = self.anim(key("herothumb", i), (i == n || self.hov(q)) as u8 as f32);
+                let q = r(q.x, q.y - 4. * e, tw, th);
+                self.g.fill(q, 10., C(0x17171a, 1.));
+                if let Some((b, f)) = pick[i].bg.as_ref().and_then(|u| self.img.get(u, 240)) { self.g.image(&b, q, 10., f * (0.5 + 0.5 * e), false); if f < 1. { self.animating = true; } }
+                if i == n { self.g.stroke(q, 10., ACC, 2.); } else { self.g.rim(q, 10., 0.4 + 0.6 * e); }
+                self.hit(q, move |a| { a.hero = i; a.hero_at = std::time::Instant::now(); });
+            }
+        }
+        for i in 0..if small { 0 } else { pick.len() } {
             let j = (pick.len() - 1 - i) as f32 * 30.;
             let d = if mid { r(cx - pick.len() as f32 * 15. + 3. + j, y + 60., 24., 5.) } else { r(a.x + 30. + j, y + 22., 24., 5.) };
             self.g.fill(d, 2.5, C(0xffffff, if i == n { 1. } else { 0.25 }));
@@ -130,7 +156,7 @@ impl App {
             });
         }
         let ph = self.poster_h();
-        let area = r(l, y + 38., w - l, ph + 66.);
+        let area = r(l, y + 32., w - l, ph + 72.);
         let widths: Vec<f32> = row.cards.iter().map(|c| ph * self.shape(c.aspect)).collect();
         let gap = self.gap();
         // The first ten of the first row carry their place in large numbers.
@@ -319,7 +345,7 @@ impl App {
         let name = or(a.as_ref().map(|a| &a.name), &d.name);
         let bg = d.bg.clone().or_else(|| a.as_ref().map(|a| a.bg.clone()).filter(|b| !b.is_empty()));
         let full = r(0., 0., self.g.w, h);
-        if let Some((b, f)) = bg.and_then(|u| self.img.get(&u, 1280)) { self.g.image(&b, full, 0., f * 0.8, true); if f < 1. { self.animating = true; } }
+        if let Some((b, f)) = bg.and_then(|u| self.img.get(&u, 1280)) { self.mood_want = Some(b.tint); self.g.image(&b, full, 0., f * 0.8, true); if f < 1. { self.animating = true; } }
         self.g.grad(full, C(BG.0, 0.2), C(BG.0, 0.93), false);
         self.g.grad(r(w * 0.3, 0., w * 0.7 + self.nav(), h), C(BG.0, 0.), C(BG.0, 0.8), true);
         // Episodes run along the bottom in some designs; sources always use the side panel.
@@ -395,8 +421,7 @@ impl App {
         if !aside { return }
         // Left panel
         let p = r(20., 84., panel, h - 104. - self.pad());
-        self.g.fill(p, 20., C(0x0b0b0d, 0.82));
-        self.g.stroke(p, 20., C(0xffffff, 0.07), 1.);
+        self.sheet(p, 20., C(0x0b0b0d, 0.82));
         if self.det.failed { self.g.text("تعذّر تحميل البيانات", p, t(18., W::Bold, MUTED).center().mid()); }
         else if self.det.eps.is_empty() || self.show_src { self.sources(p); } else { self.episodes(p); }
     }
@@ -728,7 +753,7 @@ impl App {
     /// Every option back to its first value; language, key, library and addons stay.
     fn reset(&mut self) {
         self.sure = false;
-        self.cfg = Cfg { lang: self.cfg.lang.clone(), arabic: self.cfg.arabic, tmdb_key: self.cfg.tmdb_key.clone(), ai_key: self.cfg.ai_key.clone(), torrents: self.cfg.torrents, sub_font: self.cfg.sub_font.clone(), ..Default::default() };
+        self.cfg = Cfg { lang: self.cfg.lang.clone(), arabic: self.cfg.arabic, tmdb_key: self.cfg.tmdb_key.clone(), ai_key: self.cfg.ai_key.clone(), torrents: self.cfg.torrents, sub_font: self.cfg.sub_font.clone(), mine: self.cfg.mine.clone(), ..Default::default() };
         self.server.cache_gb = self.cfg.cache_gb;
         self.server.stop();
         self.settings(|s| *s = Settings { streaming_server_url: s.streaming_server_url.clone(), interface_language: s.interface_language.clone(), ..first_settings() });
@@ -810,6 +835,8 @@ impl App {
                     self.button(r(b.x + 14., b.y + 66., 150., 44.), "", "خذ مفتاح مجاني", false, |_| crate::open_url("https://aistudio.google.com/apikey"));
                     y += 130.;
                 }
+                self.on_off(&mut y, "ضبط التوقيت تلقائيًا", "إذا الملف فيه ترجمة مدمجة بأي لغة، نمشّي ترجمتك على توقيتها", c.auto_sync, |a, v| { a.cfg.auto_sync = v; a.save_cfg(); });
+                self.opt(&mut y, "متى تطلع الترجمة", "لكل الأعمال. وأثناء المشاهدة: Z أبكر وX أأخر", c.sub_shift, vec![("أبكر", -0.3), ("أبكر شوي", -0.15), ("على وقتها", 0.), ("أأخر شوي", 0.15), ("أأخر", 0.3)], |a, v| { a.cfg.sub_shift = v; a.save_cfg(); });
                 self.on_off(&mut y, "إخفاء وصف الأصوات", "يشيل مثل [موسيقى] و(يضحك) من الترجمة", c.no_sdh, |a, v| { a.cfg.no_sdh = v; a.save_cfg(); });
                 self.on_off(&mut y, "تنسيق الترجمة الأصلي", "يحافظ على ألوان وخطوط ترجمات ASS", s.ass_subtitles_styling, |a, v| { a.settings(|s| s.ass_subtitles_styling = v); a.mpv = None; });
                 // Live sample over a picture-like backdrop.
@@ -834,16 +861,23 @@ impl App {
             }
             3 => {
                 let k = c.look;
+                self.action(&mut y, "محرر الواجهة", "يفتح فوق الرئيسية، وكل تعديل تشوفه بنفس اللحظة", icons::PEN, "افتحه", |a| a.open_studio());
                 self.designs(&mut y);
                 self.opt(&mut y, "مكان القائمة", "", k.nav, vec![("جانبية", 0), ("جانبية نحيفة", 1), ("فوق", 2), ("عائمة تحت", 3)], |a, v| { a.cfg.look.nav = v; a.save_cfg(); });
                 self.opt(&mut y, "العرض الكبير في الرئيسية", "", k.hero, vec![("عادي", 0), ("كامل الشاشة", 1), ("داخل إطار", 2), ("بدون", 3)], |a, v| { a.cfg.look.hero = v; a.save_cfg(); });
                 self.opt(&mut y, "شكل البطاقات", "", k.wide, vec![("بوستر طولي", false), ("صورة عريضة", true)], |a, v| { a.cfg.look.wide = v; a.save_cfg(); });
-                self.opt(&mut y, "الحواف", "", k.corners, vec![("حادة", 0), ("ناعمة", 1), ("دائرية", 2), ("دائرية أكثر", 3)], |a, v| { a.cfg.look.corners = v; a.save_cfg(); });
+                self.opt(&mut y, "الحواف", "", k.corners, vec![("حادة", 0), ("ناعمة", 1), ("دائرية", 2), ("دائرية أكثر", 3)], |a, v| { a.cfg.look.corners = v; a.cfg.look.round = 0.; a.save_cfg(); });
                 self.opt(&mut y, "قائمة الحلقات", "", k.strip, vec![("جانبية", false), ("شريط تحت", true)], |a, v| { a.cfg.look.strip = v; a.save_cfg(); });
                 self.opt(&mut y, "كلام العرض الكبير", "", k.mid, vec![("على الجنب", false), ("في النص", true)], |a, v| { a.cfg.look.mid = v; a.save_cfg(); });
-                self.opt(&mut y, "المسافة بين البطاقات", "", k.air, vec![("متقاربة", 1), ("متوسطة", 0), ("واسعة", 2)], |a, v| { a.cfg.look.air = v; a.save_cfg(); });
+                self.opt(&mut y, "المسافة بين البطاقات", "", k.air, vec![("متقاربة", 1), ("متوسطة", 0), ("واسعة", 2)], |a, v| { a.cfg.look.air = v; a.cfg.look.space = 0.; a.save_cfg(); });
                 self.opt(&mut y, "أزرار المشغل", "", k.float, vec![("على عرض الشاشة", false), ("لوحة عائمة", true)], |a, v| { a.cfg.look.float = v; a.save_cfg(); });
                 self.on_off(&mut y, "أرقام العشرة الأوائل", "أول صف في الرئيسية يطلع بأرقام كبيرة", k.rank, |a, v| { a.cfg.look.rank = v; a.save_cfg(); });
+                self.opt(&mut y, "الألوان تتبع الصورة", "خلفية التطبيق تاخذ لون العمل اللي قدامك", k.ambient, vec![("قوي", 2), ("خفيف", 1), ("إيقاف", 0)], |a, v| { a.cfg.look.ambient = v; a.save_cfg(); });
+                self.opt(&mut y, "البطاقة تحت المؤشر", "", k.hover, vec![("ترتفع وتلمع", 1), ("تكبر", 0), ("ثابتة", 2)], |a, v| { a.cfg.look.hover = v; a.save_cfg(); });
+                self.on_off(&mut y, "صور مصغرة للعرض الكبير", "", k.thumbs, |a, v| { a.cfg.look.thumbs = v; a.save_cfg(); });
+                self.on_off(&mut y, "العرض الكبير يدخل بحركة", "", k.settle, |a, v| { a.cfg.look.settle = v; a.save_cfg(); });
+                self.on_off(&mut y, "زر المحرر في الرئيسية", "", c.pen, |a, v| { a.cfg.pen = v; a.save_cfg(); });
+                self.opt(&mut y, "الزجاج السائل", "القوائم واللوحات تصير زجاج يكسر الصورة اللي وراه عند الحواف", c.glass, vec![("شفاف", 1), ("ضبابي", 2), ("إيقاف", 0)], |a, v| { a.cfg.glass = v; a.save_cfg(); });
                 self.on_off(&mut y, "إضاءة خلف الصفحات", "ضوء خفيف من فوق بلون التمييز", k.glow, |a, v| { a.cfg.look.glow = v; a.save_cfg(); });
             }
             4 => {
@@ -898,7 +932,7 @@ impl App {
             10 => self.updates_tab(&mut y),
             8 => {
                 let left = crate::lang::pick("→  ←", "←  →");
-                let play: [(&str, &str); 12] = [("مسافة", "إيقاف مؤقت وتشغيل"), (left, "تقديم وترجيع"), ("Shift + → ←", "تقديم وترجيع قصير"), ("↑  ↓", "رفع وخفض الصوت"), ("M", "كتم الصوت"), ("S", "قائمة الترجمة"), ("E", "قائمة الحلقات"), ("G", "مزامنة الترجمة"), ("A", "قائمة الصوت"), ("[  ]", "تبطيء وتسريع"), ("Enter", "تخطي المقدمة أو الحلقة التالية"), ("Esc", "خروج من المشغل")];
+                let play: [(&str, &str); 13] = [("مسافة", "إيقاف مؤقت وتشغيل"), (left, "تقديم وترجيع"), ("Shift + → ←", "تقديم وترجيع قصير"), ("↑  ↓", "رفع وخفض الصوت"), ("M", "كتم الصوت"), ("S", "قائمة الترجمة"), ("E", "قائمة الحلقات"), ("G", "مزامنة الترجمة"), ("Z  X", "الترجمة أبكر أو أأخر شوي"), ("A", "قائمة الصوت"), ("[  ]", "تبطيء وتسريع"), ("Enter", "تخطي المقدمة أو الحلقة التالية"), ("Esc", "خروج من المشغل")];
                 let page: [(&str, &str); 4] = [("F11", "ملء الشاشة أو الخروج منه"), ("Ctrl + F", "بحث"), ("Ctrl + 1…6", "التنقل بين الصفحات"), ("Shift + ↕", "تمرير الصفوف بالعرض")];
                 self.keys(&mut y, "في المشغل", &play);
                 self.keys(&mut y, "في الصفحات", &page);
@@ -927,8 +961,7 @@ impl App {
         self.hit(r(0., 0., w, h), |a| a.back());
         self.g.fill(r(0., 0., w, h), 0., C(0, 0.72));
         let b = r(w / 2. - 250., h / 2. - 170., 500., 340.);
-        self.g.fill(b, 24., PANEL);
-        self.g.stroke(b, 24., LINE, 1.);
+        self.sheet(b, 24., PANEL);
         self.hit(b, |_| {});
         self.button(r(b.x + 18., b.y + 18., 38., 38.), icons::CLOSE, "", false, |a| a.back());
         let i = r(b.x + 36., b.y, b.w - 72., b.h);

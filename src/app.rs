@@ -128,9 +128,24 @@ pub struct Cfg {
     /// Quality last picked by hand from the list; that is what gets prepared next time.
     pub picked: u32,
     pub lucky: bool,
+    /// Panels of glass that bend what is behind them: 0 off, 1 clear, 2 frosted.
+    pub glass: u8,
+    /// An add-on's subtitle is moved onto the times of the one inside the film.
+    pub auto_sync: bool,
+    /// Seconds every subtitle comes later than its time; earlier when below zero.
+    pub sub_shift: f64,
+    /// Background colour made by the user: hue, strength, brightness; no brightness leaves it to the theme.
+    pub paint: [f32; 3],
+    /// Rows of the home page: their order, the hidden ones, and those with the other shape of card.
+    pub rows: Vec<String>, pub rows_off: Vec<String>, pub rows_alt: Vec<String>,
+    /// The same for the main menu.
+    pub nav: Vec<String>, pub nav_off: Vec<String>,
+    pub mine: Vec<crate::studio::Style>,
+    /// Button for the interface editor on the home page.
+    pub pen: bool,
 }
 impl Default for Cfg {
-    fn default() -> Self { Cfg { quality: 1080, torrent: 1, arabic: false, tmdb_key: String::new(), scale: 100, volume: 100., auto_fallback: true, torrents: false, theme: "midnight".into(), preload: 2, pick: 400, buffer: 80, cache_gb: 2, poster: 100, look: Default::default(), motion: true, start: 0, sub: Default::default(), skip: 0, jump: false, lang: "en".into(), open: 0, on_top: false, accent: 0, titles: true, speed: 1., auto_full: false, fit: 0, fine: false, hide: 3, wheel_vol: true, vol_max: 150, even: false, no_sdh: false, ask_sub: false, sub_order: vec![], sub_from: String::new(), ask_src: false, same_src: true, src_first: false, card_play: false, services: true, sets: true, set_row: true, cast: true, similar: true, offers: true, country: "SA".into(), up_note: true, beta: false, up_seen: String::new(), ai_sub: 1, links: true, sub_font: String::new(), ai_key: String::new(), quick: true, src_tidy: true, swap: true, by_speed: true, picked: 0, lucky: true } }
+    fn default() -> Self { Cfg { quality: 1080, torrent: 1, arabic: false, tmdb_key: String::new(), scale: 100, volume: 100., auto_fallback: true, torrents: false, theme: "midnight".into(), preload: 2, pick: 400, buffer: 80, cache_gb: 2, poster: 100, look: Default::default(), motion: true, start: 0, sub: Default::default(), skip: 0, jump: false, lang: "en".into(), open: 0, on_top: false, accent: 0, titles: true, speed: 1., auto_full: false, fit: 0, fine: false, hide: 3, wheel_vol: true, vol_max: 150, even: false, no_sdh: false, ask_sub: false, sub_order: vec![], sub_from: String::new(), ask_src: false, same_src: true, src_first: false, card_play: false, services: true, sets: true, set_row: true, cast: true, similar: true, offers: true, country: "SA".into(), up_note: true, beta: false, up_seen: String::new(), ai_sub: 1, links: true, sub_font: String::new(), ai_key: String::new(), quick: true, src_tidy: true, swap: true, by_speed: true, picked: 0, lucky: true, glass: 1, auto_sync: true, sub_shift: 0., paint: [0.; 3], rows: vec![], rows_off: vec![], rows_alt: vec![], nav: vec![], nav_off: vec![], mine: vec![], pen: true } }
 }
 
 #[derive(Default, Debug)]
@@ -171,7 +186,7 @@ pub struct App {
     pub rows: Vec<Row>, pub ar_rows: Vec<Row>, pub cont: Rc<Vec<Rc<Card>>>, pub search_rows: Vec<Row>, pub found: Vec<Rc<Card>>, pub story: Vec<Rc<Card>>, pub story_on: u8, pub story_first: bool, pub looking: bool, pub art_at: Option<(String, Instant)>, pub query: String, search_at: Option<Instant>,
     pub disc: Rc<Vec<Rc<Card>>>, pub lib: Rc<Vec<Rc<Card>>>, pub det: Det, pub season: u32, pub show_src: bool,
     pub hero: usize, pub hero_at: Instant, addons_seen: Vec<url::Url>, pub toast: Option<(String, Instant)>, pub up: crate::update::Updates,
-    pub login: Login, warm_home: bool, pub sorted: Option<(Instant, (String, usize, u32), Vec<Src>)>, pub no_cursor: bool, pub revived: Option<Instant>, pub src_over: Option<(usize, StreamSource)>, pub swaps: Option<(String, u8)>, pub warms: Vec<crate::race::Warm>,
+    pub login: Login, warm_home: bool, pub sorted: Option<(Instant, (String, usize, u32), Vec<Src>)>, pub no_cursor: bool, pub studio: bool, pub studio_tab: u8, pub studio_len: f32, pub undo: Vec<crate::studio::Style>, in_studio: bool, pub mood: [f32; 3], pub mood_k: f32, pub mood_want: Option<u32>, seen_page: (Page, String), page_at: Instant, pub over: Vec<(R, f32)>, pub over_sent: String, pub film_glass: Option<bool>, pub revived: Option<Instant>, pub src_over: Option<(usize, StreamSource)>, pub swaps: Option<(String, u8)>, pub warms: Vec<crate::race::Warm>,
     /// Where the pointer last really moved to, and when it last moved at all.
     still: (f32, f32), still_at: Instant,
     pub tx: mpsc::Sender<Job>, jobs: mpsc::Receiver<Job>,
@@ -307,7 +322,7 @@ impl App {
             hover_card: None, card_seen: false,
             rows: vec![], ar_rows: vec![], cont: Default::default(), search_rows: vec![], found: vec![], story: vec![], story_on: 0, story_first: false, looking: false, art_at: None, query: String::new(), search_at: None,
             disc: Default::default(), lib: Default::default(), det: Det::default(), season: 1, show_src: false,
-            hero: 0, hero_at: now, addons_seen: vec![], toast: None, up: Default::default(), login: Login::default(), warm_home: false, sorted: None, no_cursor: false, revived: None, src_over: None, swaps: None, warms: vec![], still: (-1., -1.), still_at: now, tx, jobs, link_poll: None, fullscreen: None, active: true, addons_tab: 0, quit: false, set_tab: 7, want_full: false, full_ours: false, sure: false, last_hash: None, cfg,
+            hero: 0, hero_at: now, addons_seen: vec![], toast: None, up: Default::default(), login: Login::default(), warm_home: false, sorted: None, no_cursor: false, studio: false, studio_tab: 0, studio_len: 0., undo: vec![], in_studio: false, mood: [0.; 3], mood_k: 0., mood_want: None, seen_page: (Page::Home, String::new()), page_at: now, over: vec![], over_sent: String::new(), film_glass: None, revived: None, src_over: None, swaps: None, warms: vec![], still: (-1., -1.), still_at: now, tx, jobs, link_poll: None, fullscreen: None, active: true, addons_tab: 0, quit: false, set_tab: 7, want_full: false, full_ours: false, sure: false, last_hash: None, cfg,
             extra: Default::default(), lists: HashMap::new(), list: String::new(), sets: Default::default(), sets_asked: false, det_len: 780., src_q: 0, src_menu: false, src_rest: None, sub_drag: None, sub_top: 0., origin: Default::default(), played: load("sources").ok().flatten().unwrap_or_default(),
             play_at: std::env::var("RUSTEMIO_PLAY").ok().and_then(|s| { let v: Vec<&str> = s.split(' ').collect(); Some((v.first()?.to_string(), v.get(1)?.to_string(), v.get(2)?.to_string(), v.get(3)?.parse().ok()?)) }),
         };
@@ -395,6 +410,7 @@ impl App {
     pub fn back(&mut self) {
         if self.modal != Modal::None { self.modal = Modal::None; self.link_poll = None; self.focus = None; self.texts.remove(&Field::Pass); return }
         if self.pl.is_some() { self.close_player(); return }
+        if std::mem::take(&mut self.studio) { return }
         if self.show_src && self.page == Page::Details && !(self.det.eps.is_empty() && self.cfg.src_first) { self.show_src = false; return }
         let Some((p, d)) = self.stack.pop() else { if self.page != Page::Home { self.show(Page::Home) } return };
         match d { Some((_, key)) if p == Page::List => if self.lists.contains_key(&key) { self.page = p; self.list = key } else { self.back() }, Some((ty, id)) => { self.page = p; self.load_details(&ty, &id, None) } None => self.show(p) }
@@ -784,7 +800,19 @@ impl App {
             None => self.core.send_to(CoreField::AuthLink, Action::Link(ActionLink::ReadData)),
         }
     }
-    pub fn pal(&self) -> Pal { themed(if self.pl.is_some() && self.cfg.theme == "light" { "midnight" } else { &self.cfg.theme }, self.cfg.accent) }
+    pub fn pal(&self) -> Pal {
+        let c = &self.cfg;
+        let mut p = themed(if self.pl.is_some() && c.theme == "light" { "midnight" } else { &c.theme }, c.accent);
+        if c.paint[2] > 0. && c.theme != "light" { let f = |v: f32| crate::studio::hsv(c.paint[0], c.paint[1], c.paint[2] + v); (p.bg, p.panel, p.raise) = (f(0.), f(0.035), f(0.07)); }
+        if self.mood_k > 0.01 && self.pl.is_none() {
+            let k = self.mood_k * if c.look.ambient == 2 { 0.5 } else { 0.26 };
+            let mix = |a: u32, b: u32| [16, 8, 0].iter().fold(0, |o, s| o << 8 | ((a >> s & 255) as f32 * (1. - k) + (b >> s & 255) as f32 * k).round() as u32);
+            if c.theme == "light" { let soft = |v: f32| self.mood.map(|x| (255. - (255. - x) * v) as u32).iter().fold(0, |a, x| a << 8 | x); (p.bg, p.raise) = (mix(p.bg, soft(0.3)), mix(p.raise, soft(0.4))); }
+            else { (p.bg, p.panel, p.raise) = (mix(p.bg, self.mood_hex(84.)), mix(p.panel, self.mood_hex(100.)), mix(p.raise, self.mood_hex(118.))); }
+        }
+        p
+    }
+    pub fn dragging(&self) -> bool { self.drag.is_some() }
     /// Titles follow the interface language unless changed afterwards.
     pub fn set_lang(&mut self, l: &str) {
         self.cfg.lang = l.into();
@@ -812,6 +840,8 @@ impl App {
         self.sliders.clear();
         self.card_seen = false;
         self.in_modal = self.modal != Modal::None;
+        if self.page != Page::Home || self.pl.is_some() { self.studio = false; }
+        self.follow_mood();
         let clear = self.pl.as_ref().is_some_and(|p| p.visible);
         // The player stays dark under the light theme.
         set_pal(self.pal());
@@ -826,8 +856,13 @@ impl App {
                 Page::Home => self.home(), Page::Discover => self.discover(), Page::Library => self.library(), Page::Calendar => self.calendar(),
                 Page::Addons => self.addons(), Page::Settings => self.settings_page(), Page::Search => self.search_page(), Page::Details => self.details(), Page::List => self.list_page(),
             }
+            // A new page comes out of the background instead of jumping in.
+            let here = (self.page, if self.page == Page::Details { self.det.id.clone() } else { String::new() });
+            if self.seen_page != here { (self.seen_page, self.page_at) = (here, Instant::now()); }
+            let k = self.page_at.elapsed().as_secs_f32() / 0.24;
+            if k < 1. && self.cfg.motion { self.g.fill(full, 0., BG.a((1. - k) * (1. - k))); self.animating = true; }
             self.chrome();
-            self.update_card();
+            if self.studio { self.in_studio = true; self.studio_ui(); self.in_studio = false; } else { self.update_card(); }
         }
         self.in_modal = false;
         self.g.mirror(lang::en().then_some(self.g.w));
@@ -842,12 +877,15 @@ impl App {
         }
         if !self.card_seen { self.hover_card = None; }
         self.wheel = 0.;
+        self.glass_sync();
         self.g.end()
     }
 
     // ------------------------------------------------------------ widgets
 
-    pub fn hov(&self, a: R) -> bool { !self.in_modal && self.g.place(a.and(self.clip.last().unwrap())).has(self.mouse) && self.drag.is_none() }
+    /// The editor lies over the page, which then does not feel the pointer there.
+    fn covered(&self) -> bool { self.studio && !self.in_studio && self.g.place(self.studio_rect()).has(self.mouse) }
+    pub fn hov(&self, a: R) -> bool { !self.in_modal && !self.covered() && self.g.place(a.and(self.clip.last().unwrap())).has(self.mouse) && self.drag.is_none() }
     pub fn hit(&mut self, a: R, f: impl Fn(&mut App) + 'static) {
         if self.in_modal { return }
         let a = a.and(self.clip.last().unwrap());
@@ -878,11 +916,13 @@ impl App {
         e.0
     }
     pub fn scroll_by(&mut self, k: &str, d: f32) { self.scrolls.entry(k.into()).or_default().1 += d; }
+    /// Buttons lie on a picture here, so glass has something to bend.
+    fn lit(&self) -> bool { self.cfg.glass > 0 && self.pl.is_none() && !self.in_modal && matches!(self.page, Page::Home | Page::Details) }
     pub fn button(&mut self, a: R, icon: &'static str, label: &str, primary: bool, f: impl Fn(&mut App) + 'static) {
         let h = self.hov(a);
         let k = self.anim(key("btn", (a.x * 7. + a.y * 1313.) as usize), h as u8 as f32);
         let (bg, fg) = if primary { (ACC.a(1. - 0.14 * k), ONA) } else { (C(0xffffff, 0.09 + 0.1 * k), HI) };
-        self.g.fill(a, a.h / 2., bg);
+        if !primary && self.lit() && self.g.refract(a, a.h / 2., if self.cfg.glass == 1 { 1.5 } else { 7. }) { self.g.fill(a, a.h / 2., C(0x101012, 0.25)); self.g.fill(a, a.h / 2., bg); self.g.rim(a, a.h / 2., 0.8 + 0.2 * k); } else { self.g.fill(a, a.h / 2., bg); }
         if label.is_empty() { self.g.icon(icon, a.x + a.w / 2., a.y + a.h / 2., a.h * 0.44, fg, primary); }
         else if icon.is_empty() { self.g.text(label, a, t(a.h * 0.36, W::Bold, fg).center().mid()); }
         else {
@@ -906,7 +946,7 @@ impl App {
     }
     pub fn field(&mut self, f: Field, a: R, hint: &str, icon: &'static str) {
         let on = self.focus == Some(f);
-        if self.page == Page::Home { self.g.fill(a, a.h / 2., C(0x0a0a0c, 0.72)); }
+        if self.page == Page::Home || (self.lit() && f == Field::Search) { if self.cfg.glass > 0 { self.sheet(a, a.h / 2., C(0x0a0a0c, 0.72)); } else { self.g.fill(a, a.h / 2., C(0x0a0a0c, 0.72)); } }
         self.g.fill(a, a.h / 2., C(0xffffff, if on { 0.14 } else { 0.08 }));
         if on { self.g.stroke(a, a.h / 2., C(0xffffff, 0.55), 1.2); }
         self.g.icon(icon, a.right() - 24., a.y + a.h / 2., 19., if on { HI } else { MUTED }, false);
@@ -990,9 +1030,19 @@ impl App {
             let back = self.cfg.arabic.then(|| ar::get(&c.ty, &c.id)).flatten().flatten().map(|a| a.bg.clone()).filter(|b| !b.is_empty()).or(c.bg.clone()).or_else(|| c.id.starts_with("tt").then(|| format!("https://images.metahub.space/background/medium/{}/img", c.id)));
             if let Some(b) = back { url = Some(b); }
         }
-        self.g.zoom(1. + 0.035 * k, a);
-        self.g.fill(a, 10., C(0x17171a, 1.));
         let px = (a.w * self.g.scale * 1.04).ceil() as u32;
+        let style = self.cfg.look.hover;
+        let lift = if style == 1 { k } else { 0. };
+        let low = a;
+        let a = r(a.x, a.y - 3. * lift, a.w, a.h);
+        self.g.zoom(1. + [0.035, 0.045, 0.][style.min(2) as usize] * k, a);
+        if hov || lift > 0.01 {
+            let tint = url.as_ref().and_then(|u| self.img.get(u, px)).map(|b| b.0.tint);
+            if hov && !matches!(self.page, Page::Details) { self.mood_want = tint.or(self.mood_want); }
+            // A glow in the poster's own colour instead of a black shadow.
+            if let Some(c) = tint.filter(|_| lift > 0.01) { for i in 1..9 { self.g.fill(r(a.x, a.y + 5., a.w, a.h).grow(i as f32 * 1.8), 10. + i as f32 * 1.8, raw(c).a(0.055 * lift)); } }
+        }
+        self.g.fill(a, 10., C(0x17171a, 1.));
         let mut missing = known && url.is_none();
         if let Some(u) = &url {
             match self.img.get(u, px) {
@@ -1006,7 +1056,10 @@ impl App {
         if missing { self.g.text(&name, r(a.x + 10., a.y + 10., a.w - 20., a.h - 20.), t(16., W::Bold, MUTED).center().mid().lines(4)); }
         if k > 0.01 {
             self.g.fill(a, 10., C(0, if play { 0.42 } else { 0.12 } * k));
-            self.g.stroke(a, 10., C(0xffffff, k), 2.);
+            if style == 1 {
+                self.g.light(a, 10., self.mouse, a.h.max(a.w) * 0.75, raw(0xffffff).a(0.26 * k), true);
+                self.g.rim(a, 10., k);
+            } else { self.g.stroke(a, 10., C(0xffffff, k), 2.); }
             if play {
                 let (cx, cy) = (a.x + a.w / 2., a.y + a.h / 2.);
                 self.g.circle(cx, cy, 25., ACC.a(k));
@@ -1027,6 +1080,7 @@ impl App {
             self.g.text(&format!("+{}", c.badge), r(a.right() - 40., a.y + 8., 32., 24.), t(13., W::Bold, ONA).center().mid());
         }
         self.g.unzoom();
+        let a = low;
         if self.cfg.titles || hov { self.g.text(&name, r(a.x, a.bottom() + 9., a.w, 26.), t(15., W::Bold, if hov { HI } else { C(0xd6d6da, 1.) }).center()); }
         if hov {
             self.card_seen = true;

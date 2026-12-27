@@ -25,7 +25,7 @@ impl R {
         let (x, y) = (self.x.max(o.x), self.y.max(o.y));
         r(x, y, (self.right().min(o.right()) - x).max(0.), (self.bottom().min(o.bottom()) - y).max(0.))
     }
-    fn d2d(&self) -> D2D_RECT_F { D2D_RECT_F { left: self.x, top: self.y, right: self.right(), bottom: self.bottom() } }
+    pub fn d2d(&self) -> D2D_RECT_F { D2D_RECT_F { left: self.x, top: self.y, right: self.right(), bottom: self.bottom() } }
 }
 
 /// A theme. Drawing code uses the midnight hex values as names; `C::d2d` swaps in the active palette.
@@ -46,7 +46,7 @@ thread_local! { static PAL: std::cell::Cell<Pal> = const { std::cell::Cell::new(
 thread_local! { static CORNERS: std::cell::Cell<f32> = const { std::cell::Cell::new(1.) }; }
 /// Scales every rounded corner, so one setting changes the whole feel.
 pub fn set_corners(k: f32) { CORNERS.with(|c| c.set(k)) }
-fn corner(rad: f32, a: &R) -> f32 { if rad <= 3. { rad } else { (rad * CORNERS.with(|c| c.get())).min(a.w.min(a.h) / 2.) } }
+pub fn corner(rad: f32, a: &R) -> f32 { if rad <= 3. { rad } else { (rad * CORNERS.with(|c| c.get())).min(a.w.min(a.h) / 2.) } }
 pub fn set_pal(p: Pal) { PAL.with(|c| c.set(p)) }
 /// The theme with the user's own highlight colour, if one was chosen.
 pub fn themed(id: &str, accent: u32) -> Pal {
@@ -118,7 +118,9 @@ pub fn is_arabic(s: &str) -> bool { s.chars().any(|c| matches!(c, '\u{600}'..='\
 #[derive(Clone)]
 pub struct Bmp { pub brush: ID2D1BitmapBrush1, pub w: f32, pub h: f32,
     /// Average brightness of what is not see-through, 0 to 255; negative for a picture without transparency.
-    pub light: f32 }
+    pub light: f32,
+    /// Its main colour.
+    pub tint: u32 }
 
 type LayoutKey = (String, i32, W, Al, i32, u32, bool, bool, bool);
 
@@ -144,6 +146,10 @@ pub struct Gfx {
     pub h: f32,
     /// Pages are laid out right to left. In English each x becomes `mirror - x`, which turns the whole layout around.
     mirror: Cell<Option<f32>>,
+    /// Clips in force as they are on screen, and how many see-through layers are open.
+    pub clips: RefCell<Vec<R>>,
+    pub layers: Cell<u32>,
+    pub lenses: RefCell<crate::glass::Lenses>,
 }
 
 static FONTS: [&[u8]; 3] = [
@@ -218,7 +224,7 @@ impl Gfx {
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let mut g = Gfx {
                 dc, swap, dcomp, _target: target, _visual: visual, dw, fonts, family, loader, own: None, latin, brush, wide,
-                layouts: Default::default(), icons: Default::default(), scale, w: 0., h: 0., mirror: Cell::new(None),
+                layouts: Default::default(), icons: Default::default(), scale, w: 0., h: 0., mirror: Cell::new(None), clips: Default::default(), layers: Cell::new(0), lenses: Default::default(),
             };
             g.bind(pw, ph)?;
             Ok(g)
@@ -276,11 +282,12 @@ impl Gfx {
             contentBounds: D2D_RECT_F { left: -1e6, top: -1e6, right: 1e6, bottom: 1e6 }, opacity: alpha,
             maskTransform: windows_numerics::Matrix3x2::identity(), ..Default::default()
         };
+        self.layers.set(self.layers.get() + 1);
         unsafe { self.dc.PushLayer(&lp, None) }
     }
-    pub fn unfade(&self) { unsafe { self.dc.PopLayer() } }
-    pub fn push_clip(&self, a: R) { let a = self.place(a); unsafe { self.dc.PushAxisAlignedClip(&a.d2d(), D2D1_ANTIALIAS_MODE_ALIASED) } }
-    pub fn pop_clip(&self) { unsafe { self.dc.PopAxisAlignedClip() } }
+    pub fn unfade(&self) { self.layers.set(self.layers.get() - 1); unsafe { self.dc.PopLayer() } }
+    pub fn push_clip(&self, a: R) { let a = self.place(a); self.clips.borrow_mut().push(a); unsafe { self.dc.PushAxisAlignedClip(&a.d2d(), D2D1_ANTIALIAS_MODE_ALIASED) } }
+    pub fn pop_clip(&self) { self.clips.borrow_mut().pop(); unsafe { self.dc.PopAxisAlignedClip() } }
     pub fn zoom(&self, k: f32, a: R) {
         let (cx, cy) = (self.px(a.x + a.w / 2.), a.y + a.h / 2.);
         unsafe { self.dc.SetTransform(&Matrix3x2 { M11: k, M12: 0., M21: 0., M22: k, M31: cx - cx * k, M32: cy - cy * k }) }
@@ -329,6 +336,20 @@ impl Gfx {
         }
     }
 
+    /// Round light that fades out, inside `a`; the middle is a point of the screen when `real`.
+    pub fn light(&self, a: R, rad: f32, at: (f32, f32), far: f32, c: C, real: bool) {
+        let a = self.place(a);
+        let rad = corner(rad, &a);
+        let center = Vector2 { X: if real { at.0 } else { self.px(at.0) }, Y: at.1 };
+        unsafe {
+            let stops = [(0., 1.), (0.35, 0.55), (0.7, 0.16), (1., 0.)].map(|(position, k)| D2D1_GRADIENT_STOP { position, color: c.a(k).d2d() });
+            let rt: &ID2D1RenderTarget = &self.dc;
+            if let Ok(s) = rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP)
+                && let Ok(b) = self.dc.CreateRadialGradientBrush(&D2D1_RADIAL_GRADIENT_BRUSH_PROPERTIES { center, gradientOriginOffset: Vector2 { X: 0., Y: 0. }, radiusX: far, radiusY: far }, None, &s) {
+                self.dc.FillRoundedRectangle(&D2D1_ROUNDED_RECT { rect: a.d2d(), radiusX: rad, radiusY: rad }, &b);
+            }
+        }
+    }
     pub fn upload(&self, px: &[u8], w: u32, h: u32) -> Option<Bmp> {
         unsafe {
             let props = D2D1_BITMAP_PROPERTIES1 {
@@ -337,7 +358,7 @@ impl Gfx {
             };
             let b = self.dc.CreateBitmap(D2D_SIZE_U { width: w, height: h }, Some(px.as_ptr() as _), w * 4, &props).ok()?;
             let bp = D2D1_BITMAP_BRUSH_PROPERTIES1 { extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_LINEAR };
-            Some(Bmp { brush: self.dc.CreateBitmapBrush(&b, Some(&bp), None).ok()?, w: w as f32, h: h as f32, light: 0. })
+            Some(Bmp { brush: self.dc.CreateBitmapBrush(&b, Some(&bp), None).ok()?, w: w as f32, h: h as f32, light: 0., tint: 0 })
         }
     }
     /// Fills `a` with the image, cropped to cover. `top` keeps the upper part (faces) in frame.

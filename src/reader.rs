@@ -137,6 +137,32 @@ async fn plan(url: &str, nth: usize, src: i64) -> Option<Plan> {
     p.spots.sort_by(|a, b| a.at.total_cmp(&b.at));
     Some(p)
 }
+/// When the lines of every embedded subtitle start, from the index alone; pictures serve as well as letters.
+pub async fn beats(url: &str) -> Option<Vec<crate::fit::Beat>> {
+    let head = bytes(url, 0, 1 << 20).await?;
+    let i = index_at(&head)?;
+    let n = index_len(&bytes(url, i, 16).await?)? as u64;
+    if n > 40 << 20 { return None }
+    let idx = bytes(url, i, n).await.filter(|b| b.len() as u64 == n)?;
+    if segment(&head).is_none() { return Some((0..12).filter_map(|nth| mp4_plan(&idx, nth, -1)).map(|p| crate::fit::Beat { at: p.spots.iter().map(|s| s.at).collect(), exact: true }).collect()) }
+    let c = bytes(url, first_cluster(&head, &idx)?, 64).await?;
+    let (_, s, _) = element(&c, 0).filter(|e| e.0 == 0x1F43B675)?;
+    mkv_beats(&head, &idx, get(&c[s..], 0xE7).map_or(0, be))
+}
+fn mkv_beats(head: &[u8], cues: &[u8], zero: u64) -> Option<Vec<crate::fit::Beat>> {
+    let top = kids(&head[segment(head)?..]);
+    let part = |id: u64| top.iter().find(|k| k.0 == id).map(|k| k.1);
+    let scale = part(0x1549A966).and_then(|i| get(i, 0x2AD7B1)).map_or(1_000_000, be) as f64 / 1e9;
+    let mut subs: Vec<(u64, crate::fit::Beat)> = kids(part(0x1654AE6B)?).into_iter().filter(|k| k.0 == 0xAE && get(k.1, 0x83).map(be) == Some(17))
+        .filter_map(|k| Some((get(k.1, 0xD7).map(be)?, crate::fit::Beat { at: vec![], exact: get(k.1, 0x86)?.starts_with(b"S_TEXT") }))).collect();
+    let (id, s, n) = element(cues, 0)?;
+    if id != 0x1C53BB6B { return None }
+    for (_, q) in kids(cues.get(s..s + n?)?).into_iter().filter(|k| k.0 == 0xBB) {
+        let at = (get(q, 0xB3).map_or(0, be) as f64 - zero as f64) * scale;
+        for (_, t) in kids(q).into_iter().filter(|k| k.0 == 0xB7) { let id = get(t, 0xF7).map(be); if let Some(s) = subs.iter_mut().find(|s| Some(s.0) == id) { s.1.at.push(at); } }
+    }
+    Some(subs.into_iter().map(|mut s| { s.1.at.sort_by(f64::total_cmp); s.1.at.dedup(); s.1 }).filter(|b| b.at.len() >= 20).collect())
+}
 /// `None`: could not be fetched. An inner `None`: it is not what the index promised.
 async fn line(url: &str, s: &Spot, p: &Plan) -> Option<Option<Cue>> {
     let (text, dur) = if s.len > 0 { (tx3g(&bytes(url, s.pos, s.len.min(1 << 16)).await?), None) } else {
@@ -152,7 +178,7 @@ async fn line(url: &str, s: &Spot, p: &Plan) -> Option<Option<Cue>> {
 
 impl App {
     /// Address of the film when it comes from our own server; reading a distant one twice would take from its speed.
-    fn film(&self) -> Option<String> {
+    pub fn film(&self) -> Option<String> {
         let s = &self.pl.as_ref()?.source()?.stream;
         needs_server(s).then(|| self.server.url().and_then(|b| crate::race::torrent_url(&b, s)))?
     }
@@ -249,6 +275,7 @@ mod tests {
         assert_eq!(first_cluster(&head, &cues), Some(base + 300));
         assert!(mkv_plan(&head, &cues, 0, 3).is_none()); // pictures
         assert!(mkv_plan(&head, &cues, 2, -1).is_none()); // too few lines to trust
+        assert_eq!(mkv_beats(&head, &cues, 0).unwrap().len(), 0); // too few to go by
         let b = |t: &[u8]| el(&[0xA0], &[el(&[0xA1], &[&[0x84, 0, 0, 0][..], t].concat()), el(&[0x9B], &[0x05, 0xDC])].concat());
         assert_eq!(block(&b("<i>أهلًا</i>\r\nبك".as_bytes()), &p), Some(("أهلًا\nبك".into(), Some(1.5))));
         let ass = Plan { ass: true, scale: 0.001, ..Default::default() };

@@ -148,7 +148,7 @@ impl App {
     pub fn ai_stop(&mut self) {
         let Some(p) = &mut self.pl else { return };
         if p.ai.is_some() { p.reader = None; }
-        if p.ai.take().is_some() && let Some(m) = &self.mpv { m.set("sub-delay", &p.sub_delay.to_string()); }
+        if p.ai.take().is_some() && let Some(m) = &self.mpv { m.set("sub-delay", &(p.sub_delay + self.cfg.sub_shift).to_string()); }
     }
     pub fn ai_lines(&mut self, key: &str, v: Vec<Cue>) {
         for c in v { if !c.text.trim().is_empty() { self.ai_read(key, c); } }
@@ -198,7 +198,7 @@ impl App {
     }
     fn deep_said(&mut self, key: &str, asked: Vec<Cue>, said: Result<Vec<Cue>, u16>) {
         let Some(p) = self.pl.as_mut() else { return };
-        let time = p.time - p.sub_delay;
+        let time = p.time - p.sub_delay - self.cfg.sub_shift;
         let Some(ai) = p.ai.as_mut().filter(|a| a.key == key) else { return };
         ai.deep_busy = false;
         match said {

@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-mod about; mod ai; mod app; mod ar; mod design; mod env; mod extra; mod gfx; mod icons; mod img; mod index; mod lang; mod links; mod logos; mod model; mod mpv; mod pages; mod player; mod race; mod reader; mod search; mod server; mod skip; mod subs; mod update; mod views;
+mod about; mod ai; mod app; mod ar; mod design; mod env; mod extra; mod fit; mod gfx; mod glass; mod icons; mod img; mod index; mod lang; mod links; mod logos; mod model; mod mpv; mod pages; mod player; mod race; mod reader; mod search; mod server; mod skip; mod studio; mod subs; mod update; mod views;
 
 use app::*;
 use std::{cell::RefCell, sync::atomic::Ordering, time::{Duration, Instant}};
@@ -25,6 +25,24 @@ pub fn open_folder(p: &std::path::Path) { unsafe { ShellExecuteW(None, w!("open"
 pub fn on_top(a: &App) {
     let z = if a.cfg.on_top { HWND_TOPMOST } else { HWND_NOTOPMOST };
     unsafe { let _ = SetWindowPos(a.hwnd, Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+}
+/// Puts text on the clipboard.
+pub fn copy_text(s: &str) -> bool {
+    use windows::Win32::System::{DataExchange::*, Memory::*};
+    let w: Vec<u16> = s.encode_utf16().chain([0]).collect();
+    unsafe {
+        if OpenClipboard(None).is_err() { return false }
+        let _ = EmptyClipboard();
+        let done = GlobalAlloc(GMEM_MOVEABLE, w.len() * 2).ok().and_then(|m| {
+            let p = GlobalLock(m) as *mut u16;
+            if p.is_null() { return None }
+            std::ptr::copy_nonoverlapping(w.as_ptr(), p, w.len());
+            let _ = GlobalUnlock(m);
+            SetClipboardData(13, Some(HANDLE(m.0))).ok()
+        }).is_some();
+        let _ = CloseClipboard();
+        done
+    }
 }
 pub fn clipboard() -> String {
     unsafe {

@@ -4,7 +4,7 @@ use std::{collections::HashMap, fs, sync::{Arc, mpsc}, time::{Duration, Instant}
 use tokio::sync::Semaphore;
 use windows::{Win32::{Graphics::Imaging::*, System::Com::*}, core::Interface};
 
-pub struct Pixels { w: u32, h: u32, data: Vec<u8>, light: f32 }
+pub struct Pixels { w: u32, h: u32, data: Vec<u8>, light: f32, tint: u32 }
 enum St { Loading(Instant), Ready(Bmp, Instant), Failed(Instant) }
 pub struct Images {
     map: HashMap<(String, u32), (St, u64)>,
@@ -40,7 +40,11 @@ fn decode(bytes: &[u8], want: u32) -> windows::core::Result<Pixels> {
         c.CopyPixels(std::ptr::null(), w * 4, &mut data)?;
         let (mut sum, mut solid, mut n) = (0f32, 0f32, 0f32);
         for p in data.chunks_exact(4).step_by(7) { sum += 0.11 * p[0] as f32 + 0.59 * p[1] as f32 + 0.3 * p[2] as f32; solid += p[3] as f32 / 255.; n += 1.; }
-        Ok(Pixels { w, h, data, light: if solid > n * 0.97 { -1. } else { sum / solid.max(1.) } })
+        // The colour of the picture: lively points count for more than grey ones.
+        let mut c = [1f32; 4];
+        for p in data.chunks_exact(4).step_by(11) { let (hi, lo) = (p[0].max(p[1]).max(p[2]) as f32, p[0].min(p[1]).min(p[2]) as f32); let k = (hi - lo) * (hi - lo) + 30.; for i in 0..3 { c[i] += p[i] as f32 * k; } c[3] += k; }
+        let tint = (0..3).fold(0, |a, i| a | ((c[i] / c[3]).min(255.) as u32) << (8 * i));
+        Ok(Pixels { w, h, data, tint, light: if solid > n * 0.97 { -1. } else { sum / solid.max(1.) } })
     }
 }
 
@@ -67,8 +71,8 @@ impl Images {
         let mut any = false;
         while let Ok((key, px)) = self.rx.try_recv() {
             any = true;
-            let light = px.as_ref().map_or(0., |p| p.light);
-            let st = px.and_then(|p| g.upload(&p.data, p.w, p.h)).map(|mut b| { b.light = light; St::Ready(b, Instant::now()) }).unwrap_or(St::Failed(Instant::now()));
+            let (light, tint) = px.as_ref().map_or((0., 0), |p| (p.light, p.tint));
+            let st = px.and_then(|p| g.upload(&p.data, p.w, p.h)).map(|mut b| { b.light = light; b.tint = tint; St::Ready(b, Instant::now()) }).unwrap_or(St::Failed(Instant::now()));
             self.map.insert(key, (st, self.frame));
         }
         if self.map.len() > 170 {

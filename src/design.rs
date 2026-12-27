@@ -25,10 +25,18 @@ pub struct Look {
     pub glow: bool,
     /// Player controls in a floating panel.
     pub float: bool,
+    /// The app takes on the colour of the picture: 0 no, 1 softly, 2 strongly.
+    pub ambient: u8,
+    /// Card under the pointer: 0 grows, 1 rises with a shine, 2 stays.
+    pub hover: u8,
+    /// The big picture shows what comes next as small pictures, and moves in when it changes.
+    pub thumbs: bool, pub settle: bool,
+    /// Set by hand: corners, space between cards (0 leaves both to the choices above) and height of the big picture.
+    pub round: f32, pub space: f32, pub tall: f32,
 }
 impl Default for Look { fn default() -> Self { DESIGNS[0].1 } }
-const fn look(nav: u8, hero: u8, wide: bool, corners: u8, strip: bool) -> Look { Look { nav, hero, wide, corners, strip, mid: false, rank: false, air: 0, glow: false, float: false } }
-pub const DESIGNS: [(&str, Look); 9] = [
+const fn look(nav: u8, hero: u8, wide: bool, corners: u8, strip: bool) -> Look { Look { nav, hero, wide, corners, strip, mid: false, rank: false, air: 0, glow: false, float: false, ambient: 1, hover: 1, thumbs: true, settle: true, round: 0., space: 0., tall: 1. } }
+pub const DESIGNS: [(&str, Look); 12] = [
     ("كلاسيكي", look(0, 0, false, 2, false)),
     ("سينما", look(2, 1, true, 1, true)),
     ("عائم", look(3, 2, false, 3, false)),
@@ -38,6 +46,9 @@ pub const DESIGNS: [(&str, Look); 9] = [
     ("مسرح", Look { mid: true, glow: true, float: true, ..look(2, 1, false, 2, true) }),
     ("العشرة الأوائل", Look { rank: true, air: 1, ..look(1, 0, false, 1, false) }),
     ("معرض", Look { mid: true, air: 2, glow: true, float: true, ..look(3, 2, false, 3, true) }),
+    ("غامر", Look { ambient: 2, float: true, tall: 1.15, ..look(3, 1, true, 3, true) }),
+    ("هادي", Look { ambient: 0, hover: 0, thumbs: false, settle: false, air: 2, ..look(1, 2, false, 1, false) }),
+    ("مضغوط", Look { ambient: 1, tall: 0.7, space: 8., ..look(1, 0, false, 1, false) }),
 ];
 
 impl App {
@@ -49,16 +60,45 @@ impl App {
     /// Shape of a card in rows and grids.
     pub fn shape(&self, aspect: f32) -> f32 { if self.cfg.look.wide && aspect < 1. { 16. / 9. } else { aspect } }
     /// Space between two cards.
-    pub fn gap(&self) -> f32 { [18., 9., 30.][self.cfg.look.air.min(2) as usize] }
+    pub fn gap(&self) -> f32 { if self.cfg.look.space > 0. { self.cfg.look.space } else { [18., 9., 30.][self.cfg.look.air.min(2) as usize] } }
     /// Light from the top, under everything else on the page.
     pub fn glow(&self) {
+        let (w, h) = (self.g.w, self.g.h);
+        if self.cfg.look.ambient > 0 && self.mood_k > 0.01 && self.cfg.theme != "light" && self.page != Page::Details {
+            let k = self.mood_k * if self.cfg.look.ambient == 2 { 0.3 } else { 0.16 };
+            let c = raw(self.mood_hex(230.));
+            // The home page has its big picture at the top.
+            if self.page != Page::Home { self.g.light(r(0., 0., w, h), 0., (w * 0.8, -h * 0.1), h * 0.95, c.a(k), false); }
+            self.g.light(r(0., 0., w, h), 0., (w * 0.12, h * 1.12), h * 0.5, c.a(k), false);
+        }
         if self.cfg.look.glow { self.g.grad(r(0., 0., self.g.w, self.g.h * 0.7), ACC.a(0.13), ACC.a(0.), false); }
     }
-    pub fn apply_corners(&self) { set_corners([0.28, 0.62, 1., 1.6][self.cfg.look.corners.min(3) as usize]) }
+    pub fn apply_corners(&self) { set_corners(if self.cfg.look.round > 0. { self.cfg.look.round } else { [0.28, 0.62, 1., 1.6][self.cfg.look.corners.min(3) as usize] }) }
 
+    /// The picture's colour at a given brightness.
+    pub fn mood_hex(&self, top: f32) -> u32 {
+        let m = self.mood.iter().fold(1f32, |a, b| a.max(*b));
+        self.mood.iter().fold(0, |a, c| a << 8 | (c / m * top).clamp(0., 255.) as u32)
+    }
+    /// Lets the app's colours drift towards those of the picture on the page.
+    pub fn follow_mood(&mut self) {
+        let on = self.cfg.look.ambient > 0 && self.pl.is_none();
+        let want = self.mood_want.take().filter(|_| on);
+        let step = if self.cfg.motion { 1. - (-self.dt * 6.).exp() } else { 1. };
+        let to = want.is_some() as u8 as f32;
+        if let Some(c) = want {
+            let c = [16, 8, 0].map(|s| (c >> s & 255) as f32);
+            if self.mood_k < 0.02 { self.mood = c; }
+            for i in 0..3 { let d = c[i] - self.mood[i]; if d.abs() > 1.5 { self.mood[i] += d * step; self.animating = true; } else { self.mood[i] = c[i]; } }
+        }
+        let d = to - self.mood_k;
+        if d.abs() > 0.01 { self.mood_k += d * step; self.animating = true; } else { self.mood_k = to; }
+    }
     pub fn nav_bar(&mut self) {
         let (w, h) = (self.g.w, self.g.h);
-        let items = [(Page::Home, icons::HOME, "الرئيسية"), (Page::Discover, icons::COMPASS, "استكشف"), (Page::Library, icons::LIBRARY, "مكتبتي"), (Page::Calendar, icons::CALENDAR, "التقويم"), (Page::Addons, icons::PUZZLE, "الإضافات"), (Page::Settings, icons::GEAR, "الإعدادات")];
+        let items = self.nav_items(false);
+        let n6 = items.len() as f32;
+        let pen = self.page == Page::Home && self.cfg.pen && (self.cfg.look.nav != 2 || self.stack.is_empty());
         let over = matches!(self.page, Page::Home | Page::Details);
         let mut search = r((w - self.nav() - 460.) / 2., 18., 460., 44.);
         match self.cfg.look.nav {
@@ -77,16 +117,15 @@ impl App {
                     self.hit(a, move |a| a.go(p));
                     x -= tw + 24.;
                 }
-                let left = if self.stack.is_empty() { 130. } else { 184. };
+                let left = if self.stack.is_empty() && !pen { 130. } else { 184. };
                 search = r(left, 18., (x - left - 14.).clamp(120., 380.), 44.);
                 if !self.stack.is_empty() { self.button(r(126., 18., 44., 44.), icons::BACK, "", false, |a| a.back()); }
             }
             3 => {
                 let step = 78.;
-                let b = r((w - 6. * step - 20.) / 2., h - 82., 6. * step + 20., 66.);
-                self.g.fill(b.grow(1.), 33., C(0x050506, 0.6));
-                self.g.fill(b, 32., C(0x101012, 0.94));
-                self.g.stroke(b, 32., C(0xffffff, 0.12), 1.);
+                let b = r((w - n6 * step - 20.) / 2., h - 82., n6 * step + 20., 66.);
+                if self.cfg.glass == 0 { self.g.fill(b.grow(1.), 33., C(0x050506, 0.6)); }
+                self.sheet(b, 32., C(0x101012, 0.94));
                 self.hit(b, |_| {});
                 for (i, (p, ic, label)) in items.into_iter().enumerate() {
                     let a = r(b.right() - 10. - (i + 1) as f32 * step, b.y + 5., step, 56.);
@@ -101,10 +140,10 @@ impl App {
             }
             n => {
                 let nav = self.nav();
-                self.g.fill(r(w - nav, 0., nav, h), 0., C(0x050506, if over { 0.72 } else { 1. }));
+                if self.cfg.glass > 0 { self.sheet(r(w - nav + 2., 8., nav - 6., h - 16.), 24., C(0x050506, 0.72)); } else { self.g.fill(r(w - nav, 0., nav, h), 0., C(0x050506, if over { 0.72 } else { 1. })); }
                 self.g.icon(icons::MARK, w - nav / 2., 40., if n == 0 { 38. } else { 30. }, HI, true);
-                let step = ((h - 170.) / 6.).min(if n == 0 { 82. } else { 60. });
-                let top = if n == 0 { 90. } else { (h - 6. * step) / 2. };
+                let step = ((h - 170.) / n6).min(if n == 0 { 82. } else { 60. });
+                let top = if n == 0 { 90. } else { (h - n6 * step) / 2. };
                 for (i, (p, ic, label)) in items.into_iter().enumerate() {
                     let a = r(w - nav + 8., top + i as f32 * step, nav - 16., step - 8.);
                     let on = self.page == p;
@@ -129,11 +168,12 @@ impl App {
         let user = self.core.read().ctx.profile.auth.is_some();
         self.button(r(20., 18., 44., 44.), icons::FULL, "", false, crate::toggle_fullscreen);
         self.button(r(72., 18., 44., 44.), icons::USER, "", user, |a| a.account());
+        if pen { self.button(r(124., 18., 44., 44.), icons::PEN, "", self.studio, |a| if a.studio { a.studio = false } else { a.open_studio() }); }
         if self.cfg.look.nav != 2 && !self.stack.is_empty() { self.button(r(w - self.nav() - 62., 18., 44., 44.), icons::BACK, "", false, |a| a.back()); }
     }
 
     /// Small drawing of a layout.
-    fn sketch(&self, a: R, l: Look) {
+    pub fn sketch(&self, a: R, l: Look) {
         let (g, d, m) = (&self.g, C(0xffffff, 0.22), C(0xffffff, 0.42));
         g.fill(a, 12., C(0x050506, 1.));
         if l.glow { g.grad(r(a.x + 4., a.y + 2., a.w - 8., a.h * 0.7), ACC.a(0.2), ACC.a(0.), false); }

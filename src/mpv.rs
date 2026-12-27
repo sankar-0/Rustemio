@@ -115,6 +115,17 @@ impl Mpv {
         unsafe { (self.api.set_prop)(self.h.0, k.as_ptr(), v.as_ptr()); }
         if t.elapsed().as_millis() > 60 { eprintln!("SET {k:?}={v:?} took {} ms", t.elapsed().as_millis()); }
     }
+    /// Waits for the engine's answer, so not for things asked often.
+    pub fn ask(&self, k: &str) -> Option<String> {
+        let k = CString::new(k).unwrap();
+        unsafe {
+            let p = (self.api.get)(self.h.0, k.as_ptr());
+            if p.is_null() { return None }
+            let s = CStr::from_ptr(p).to_string_lossy().into_owned();
+            (self.api.free)(p as _);
+            Some(s)
+        }
+    }
     pub fn cmd(&self, args: &[&str]) {
         let c: Vec<CString> = args.iter().map(|a| CString::new(a.replace('\0', "")).unwrap()).collect();
         let mut p: Vec<*const c_char> = c.iter().map(|c| c.as_ptr()).collect();

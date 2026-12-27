@@ -38,5 +38,7 @@ pub const HEART: &str = r#"<path d="M12 20.500S3 15.500 3 9.200A4.700 4.700 0 0 
 pub const LINK: &str = r#"<path d="M10 14a4.500 4.500 0 0 0 6.400 0l3-3A4.500 4.500 0 0 0 13 4.600l-1 1M14 10a4.500 4.500 0 0 0-6.400 0l-3 3a4.500 4.500 0 0 0 6.400 6.400l1-1"/>"#;
 pub const LOCK: &str = r#"<rect x="4.500" y="10.500" width="15" height="10.500" rx="2"/><path d="M8 10.500V7.500a4 4 0 0 1 8 0v3"/>"#;
 pub const DICE: &str = r#"<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8.500 8.500h.01M15.500 8.500h.01M12 12h.01M8.500 15.500h.01M15.500 15.500h.01"/>"#;
+pub const DROP: &str = r#"<path d="M12 3s6.500 7 6.500 11.500a6.500 6.500 0 0 1-13 0C5.500 10 12 3 12 3z"/><path d="M12 18a3.500 3.500 0 0 0 3.500-3.500"/>"#;
+pub const PEN: &str = r#"<path d="M4 20l1-4.500L16.500 4a2.100 2.100 0 0 1 3 3L8.500 18.500z"/><path d="m14.500 6 3.500 3.500"/>"#;
 pub const GRIP: &str = r#"<path d="M5 8.500h14M5 15.500h14"/>"#;
 pub const LIST: &str = r#"<path d="M8 6h13M8 12h13M8 18h13M3.500 6h.01M3.500 12h.01M3.500 18h.01"/>"#;
