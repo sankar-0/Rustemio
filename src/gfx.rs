@@ -137,6 +137,8 @@ pub struct Gfx {
     own: Option<(IDWriteFontCollection1, HSTRING)>,
     /// A plain face for the English interface; Thmanyah's Latin letters are ornate and tire the eye in menus.
     latin: HSTRING,
+    /// Labels without the elongated letterforms.
+    straight: Cell<bool>,
     brush: ID2D1SolidColorBrush,
     wide: IDWriteTypography,
     layouts: RefCell<HashMap<LayoutKey, (IDWriteTextLayout, f32, f32)>>,
@@ -223,7 +225,7 @@ impl Gfx {
             let brush = dc.CreateSolidColorBrush(&C(0, 1.).d2d(), None)?;
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let mut g = Gfx {
-                dc, swap, dcomp, _target: target, _visual: visual, dw, fonts, family, loader, own: None, latin, brush, wide,
+                dc, swap, dcomp, _target: target, _visual: visual, dw, fonts, family, loader, own: None, latin, straight: Cell::new(false), brush, wide,
                 layouts: Default::default(), icons: Default::default(), scale, w: 0., h: 0., mirror: Cell::new(None), clips: Default::default(), layers: Cell::new(0), lenses: Default::default(),
             };
             g.bind(pw, ph)?;
@@ -387,6 +389,7 @@ impl Gfx {
         }
     }
 
+    pub fn set_straight(&self, on: bool) { if self.straight.replace(on) != on { self.layouts.borrow_mut().clear(); } }
     fn layout(&self, s: &str, width: f32, mut st: T) -> Option<(IDWriteTextLayout, f32, f32)> {
         let s = if st.own { crate::lang::tl(s) } else { s };
         if self.mirrored() { st.al = match st.al { Al::Right => Al::Left, Al::Left => Al::Right, c => c }; }
@@ -418,7 +421,7 @@ impl Gfx {
                 let u: Vec<u16> = s.encode_utf16().collect();
                 let l = self.dw.CreateTextLayout(&u, &f, width.max(1.), line * st.lines as f32 + 1.)?;
                 l.SetTrimming(&DWRITE_TRIMMING { granularity: DWRITE_TRIMMING_GRANULARITY_CHARACTER, ..Default::default() }, &self.dw.CreateEllipsisTrimmingSign(&f)?)?;
-                if st.wide && !plain { l.SetTypography(&self.wide, DWRITE_TEXT_RANGE { startPosition: 0, length: u.len() as u32 })?; }
+                if st.wide && !plain && !(st.own && !st.brand && self.straight.get()) { l.SetTypography(&self.wide, DWRITE_TEXT_RANGE { startPosition: 0, length: u.len() as u32 })?; }
                 let mut m = DWRITE_TEXT_METRICS::default();
                 l.GetMetrics(&mut m)?;
                 Ok((l, m.width, m.height.min(line * st.lines as f32)))

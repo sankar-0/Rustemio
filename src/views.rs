@@ -145,7 +145,7 @@ impl App {
     fn row(&mut self, row: &Row, y: f32, w: f32) { self.row_in(row, y, 0., w) }
     /// A titled row of posters between `l` and `w`.
     pub fn row_in(&mut self, row: &Row, y: f32, l: f32, w: f32) {
-        self.g.text(&row.title, r(l + 40., y, w - l - 80., 36.), t(23., W::Black, HI));
+        self.g.text(&row.title, r(l + 40., y, w - l - 80., 36.), t([23., 18., 27.][self.cfg.look.head.min(2) as usize], W::Black, HI));
         if let Some(req) = row.more.clone() && !row.key.starts_with('s') {
             let a = r(30., y, 110., 34.);
             self.g.text("عرض الكل", r(a.x + 26., a.y, 84., a.h), t(14., W::Bold, if self.hov(a) { HI } else { DIM }).left().mid());
@@ -695,7 +695,7 @@ impl App {
         let tw = (w - 260. - 3. * 12.) / 4.;
         for (i, p) in THEMES.iter().enumerate() {
             let a = r(w - 230. - (i % 4 + 1) as f32 * tw - (i % 4) as f32 * 12., *y + 36. + (i / 4) as f32 * 84., tw, 74.);
-            let on = self.cfg.theme == p.id;
+            let on = self.cfg.theme == p.id && self.cfg.paint[2] == 0.;
             // Swatches show their own colours, whatever theme is active.
             let raw = |g: &Gfx, a: R, rad: f32, c: u32| { set_pal(*p); g.fill(a, rad, C(c, 1.)); };
             raw(&self.g, a, 14., 0x050506);
@@ -706,7 +706,7 @@ impl App {
             set_pal(self.pal());
             let h = self.hov(a);
             self.g.stroke(a, 14., C(0xffffff, if on { 1. } else if h { 0.5 } else { 0.14 }), if on { 2.5 } else { 1. });
-            self.hit(a, move |a| { a.cfg.theme = p.id.into(); a.save_cfg(); crate::apply_theme(a); });
+            self.hit(a, move |a| { a.cfg.theme = p.id.into(); a.cfg.paint = [0.; 3]; a.save_cfg(); crate::apply_theme(a); });
         }
         *y += 36. + 2. * 84. + 8.;
     }

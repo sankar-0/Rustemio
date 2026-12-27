@@ -10,16 +10,23 @@ use std::rc::Rc;
 pub struct Style { pub look: Look, pub theme: String, pub accent: u32, pub paint: [f32; 3], pub poster: u32, pub glass: u8, pub titles: bool,
     pub rows: Vec<String>, pub rows_off: Vec<String>, pub rows_alt: Vec<String>, pub nav: Vec<String>, pub nav_off: Vec<String> }
 
-/// Ready colours: background (hue, strength, brightness) and highlight.
-const MOODS: [(&str, [f32; 3], u32); 8] = [
-    ("شفق", [0.78, 0.55, 0.1], 0xe879f9), ("محيط", [0.56, 0.7, 0.1], 0x38bdf8), ("زمرد", [0.43, 0.6, 0.08], 0x34d399), ("ورد", [0.94, 0.5, 0.1], 0xfb7185),
-    ("كحلي", [0.63, 0.62, 0.13], 0x818cf8), ("نعناع", [0.48, 0.35, 0.12], 0x5eead4), ("فضي", [0.6, 0.06, 0.13], 0xe5e7eb), ("فحم", [0., 0., 0.03], 0xffffff),
+/// Ready themes, each a single touch: name, base, background of its own (hue, strength, brightness) and highlight.
+const READY: [(&str, &str, [f32; 3], u32); 20] = [
+    ("منتصف الليل", "midnight", [0.; 3], 0), ("فحم", "midnight", [0., 0., 0.03], 0xffffff), ("فضي", "midnight", [0.6, 0.06, 0.13], 0xe5e7eb),
+    ("رمادي", "graphite", [0.; 3], 0), ("أبيض", "light", [0.; 3], 0), ("غيوم", "midnight", [0.58, 0.28, 0.16], 0xcbd5e1),
+    ("أزرق ليلي", "navy", [0.; 3], 0), ("محيط", "midnight", [0.56, 0.7, 0.1], 0x38bdf8), ("كحلي", "midnight", [0.63, 0.62, 0.13], 0x818cf8),
+    ("بنفسجي", "violet", [0.; 3], 0), ("شفق", "midnight", [0.78, 0.55, 0.1], 0xe879f9), ("نيون", "midnight", [0.76, 0.75, 0.06], 0x22d3ee),
+    ("أخضر", "forest", [0.; 3], 0), ("زمرد", "midnight", [0.43, 0.6, 0.08], 0x34d399), ("نعناع", "midnight", [0.48, 0.35, 0.12], 0x5eead4),
+    ("عنّابي", "crimson", [0.; 3], 0), ("ورد", "midnight", [0.94, 0.5, 0.1], 0xfb7185), ("خمري", "midnight", [0.96, 0.65, 0.09], 0xfda4af),
+    ("رملي", "sand", [0.; 3], 0), ("ذهبي", "midnight", [0.12, 0.12, 0.05], 0xf4d58d),
 ];
 
 pub fn hsv(h: f32, s: f32, v: f32) -> u32 {
     let f = |n: f32| { let k = (n + h.rem_euclid(1.) * 6.) % 6.; ((v - v * s * k.min(4. - k).clamp(0., 1.)) * 255.).round() as u32 };
     f(5.) << 16 | f(3.) << 8 | f(1.)
 }
+pub fn sat(c: u32) -> f32 { let v = [16, 8, 0].map(|s| (c >> s & 255) as f32); let hi = v[0].max(v[1]).max(v[2]); if hi < 1. { 0. } else { (hi - v[0].min(v[1]).min(v[2])) / hi } }
+pub fn bright(c: u32) -> f32 { (c >> 16 & 255).max(c >> 8 & 255).max(c & 255) as f32 / 255. }
 pub fn hue(c: u32) -> f32 {
     let (r, g, b) = ((c >> 16 & 255) as f32, (c >> 8 & 255) as f32, (c & 255) as f32);
     let (hi, lo) = (r.max(g).max(b), r.min(g).min(b));
@@ -55,6 +62,7 @@ fn sane(mut s: Style) -> Style {
     let l = &mut s.look;
     let f = |v: f32, a: f32, b: f32| if v.is_finite() { v.clamp(a, b) } else { a };
     (l.nav, l.hero, l.corners, l.air, l.ambient, l.hover) = (l.nav.min(3), l.hero.min(3), l.corners.min(3), l.air.min(2), l.ambient.min(2), l.hover.min(2));
+    (l.back, l.head, l.turn) = (l.back.min(2), l.head.min(2), l.turn.min(60));
     (l.round, l.space, l.tall) = (f(l.round, 0., 2.2), f(l.space, 0., 44.), f(l.tall, 0.7, 1.4));
     s.paint = [f(s.paint[0], 0., 1.), f(s.paint[1], 0., 0.8), f(s.paint[2], 0., 0.2)];
     (s.poster, s.glass, s.accent) = (s.poster.clamp(60, 170), s.glass.min(2), s.accent & 0xffffff);
@@ -236,7 +244,7 @@ impl App {
         self.g.fill(r(x + 46., b.y + 14., 38., 38.), 19., C(0xffffff, if can { 0.12 } else { 0.04 }));
         self.g.icon(icons::REFRESH, x + 65., b.y + 33., 17., C(0xffffff, if can { 1. } else { 0.25 }), false);
         if can { self.hit(r(x + 46., b.y + 14., 38., 38.), |a| if let Some(s) = a.undo.pop() { a.wear(s); a.say("رجعنا خطوة"); }); }
-        let tabs = [(icons::FILM, "جاهزة"), (icons::DROP, "الألوان"), (icons::FIT, "الشكل"), (icons::LIST, "الصفوف"), (icons::GRIP, "القائمة")];
+        let tabs = [(icons::DROP, "الثيمات"), (icons::FILM, "التصميم"), (icons::FIT, "الشكل"), (icons::LIST, "الصفوف"), (icons::GRIP, "القائمة")];
         let cw = w / tabs.len() as f32;
         for (i, (ic, l)) in tabs.into_iter().enumerate() {
             let a = r(x + w - (i + 1) as f32 * cw + 2., b.y + 62., cw - 4., 54.);
@@ -257,13 +265,14 @@ impl App {
         let c = self.cfg.clone();
         let l = c.look;
         match self.studio_tab {
-            0 => {
+            1 => {
                 let tw = (w - 12.) / 2.;
                 let th = tw * 0.56;
                 self.s_head(x, &mut y, w, "تصاميم جاهزة");
                 let grid = |a: &mut App, n: usize, y: f32| { let _ = &a; r(x + w - (n % 2 + 1) as f32 * tw - (n % 2) as f32 * 12., y + (n / 2) as f32 * (th + 38.), tw, th) };
                 for (i, (name, d)) in DESIGNS.into_iter().enumerate() {
                     let a = grid(self, i, y);
+                    let d = d.with(&l);
                     self.s_tile(a, name, d, l == d, true);
                     self.hit(r(a.x, a.y, a.w, a.h + 30.), move |a| { a.mark(); a.cfg.look = d; a.save_cfg(); });
                 }
@@ -298,38 +307,62 @@ impl App {
                 self.button(r(x, y, w, 40.), "", "رجّع التصميم الأصلي", false, |a| { a.mark(); let d = Cfg::default(); let own = Style { look: d.look, theme: d.theme, poster: d.poster, glass: d.glass, titles: d.titles, ..Default::default() }; a.cfg.services = true; a.cfg.sets = true; a.wear(own); });
                 y += 50.;
             }
-            1 => {
-                self.s_head(x, &mut y, w, "أجواء جاهزة");
-                let cw = (w - 3. * 8.) / 4.;
-                for (i, (name, p, acc)) in MOODS.into_iter().enumerate() {
-                    let a = r(x + w - (i % 4 + 1) as f32 * cw - (i % 4) as f32 * 8., y + (i / 4) as f32 * 82., cw, 52.);
-                    let on = c.paint == p && c.accent == acc;
-                    self.g.fill(a, 14., raw(hsv(p[0], p[1], (p[2] * 2.4).max(0.09))));
-                    self.g.circle(a.x + a.w / 2., a.y + 26., 11., raw(acc));
-                    self.g.stroke(a, 14., C(0xffffff, if on { 1. } else if self.hov(a) { 0.5 } else { 0.14 }), if on { 2.5 } else { 1. });
-                    self.g.text(name, r(a.x, a.bottom() + 3., cw, 22.), t(12.5, W::Bold, if on { HI } else { MUTED }).center());
-                    self.hit(r(a.x, a.y, cw, 76.), move |a| { a.mark(); if a.cfg.theme == "light" { a.cfg.theme = "midnight".into(); crate::apply_theme(a); } (a.cfg.paint, a.cfg.accent) = (p, acc); a.save_cfg(); });
-                }
-                y += 172.;
-                self.s_head(x, &mut y, w, "الثيم");
-                let cw = (w - 7. * 6.) / 8.;
-                for (i, p) in THEMES.into_iter().enumerate() {
-                    let a = r(x + w - (i + 1) as f32 * cw - i as f32 * 6., y, cw, cw);
-                    let on = c.theme == p.id && c.paint[2] == 0.;
-                    self.g.circle(a.x + cw / 2., a.y + cw / 2., cw / 2. - 2., raw(p.raise));
-                    self.g.circle(a.x + cw / 2., a.y + cw / 2., cw / 4.5, raw(p.acc));
-                    self.g.stroke(a.grow(-1.), cw, C(0xffffff, if on { 1. } else { 0.18 }), if on { 2.5 } else { 1. });
-                    self.hit(a, move |a| { a.mark(); a.cfg.theme = p.id.into(); a.cfg.paint = [0.; 3]; a.save_cfg(); crate::apply_theme(a); });
-                }
-                y += cw + 18.;
-                self.s_pick(x, &mut y, w, "الألوان تتبع الصورة", l.ambient, vec![("قوي", 2), ("خفيف", 1), ("إيقاف", 0)], |a, v| a.cfg.look.ambient = v);
-                self.s_slide(x, &mut y, w, "لون التمييز", String::new(), if c.accent == 0 { 0. } else { hue(c.accent) }, true, |a, f| a.cfg.accent = hsv(f.min(0.995), 0.62, 1.));
+            0 => {
+                let light = c.theme == "light";
+                let half = (w - 8.) / 2.;
+                self.button(r(x + half + 8., y, half, 42.), icons::FILM, "من الصورة", l.ambient == 2, |a| { a.mark(); a.cfg.look.ambient = if a.cfg.look.ambient == 2 { 1 } else { 2 }; a.save_cfg(); });
+                self.button(r(x, y, half, 42.), icons::DICE, "فاجئني", false, |a| {
+                    a.mark();
+                    let n = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.subsec_nanos() / 100);
+                    let (p, acc, back) = chance(n);
+                    dark(a);
+                    (a.cfg.paint, a.cfg.accent, a.cfg.look.back, a.cfg.look.glow) = (p, acc, back, false);
+                    a.save_cfg();
+                });
+                y += 54.;
+                // One slide colours everything: the background and what goes with it.
                 let p = c.paint;
-                self.s_slide(x, &mut y, w, "لون الخلفية", String::new(), p[0], true, |a, f| { own(a); a.cfg.paint[0] = f; });
-                self.s_slide(x, &mut y, w, "قوة لون الخلفية", format!("{:.0}%", p[1] * 125.), p[1] / 0.8, false, |a, f| { own(a); a.cfg.paint[1] = f * 0.8; });
-                self.s_slide(x, &mut y, w, "إضاءة الخلفية", format!("{:.0}%", p[2] * 500.), p[2] / 0.2, false, |a, f| { own(a); a.cfg.paint[2] = (f * 0.2).max(0.008); });
+                self.s_slide(x, &mut y, w, "لون التطبيق", String::new(), if p[2] > 0. { p[0] } else { hue(theme(&c.theme).acc) }, true, |a, f| {
+                    dark(a);
+                    let v = if a.cfg.paint[2] > 0. { a.cfg.paint[2] } else { 0.1 };
+                    a.cfg.paint = [f.min(0.995), if a.cfg.paint[1] > 0.2 { a.cfg.paint[1] } else { 0.55 }, v];
+                    a.cfg.accent = hsv(f.min(0.995), 0.5, 1.);
+                });
+                let dark = if p[2] > 0. { p[2] } else { bright(theme(&c.theme).bg) };
+                if !light { self.s_slide(x, &mut y, w, "غامق أو فاتح", format!("{:.0}%", dark * 500.), (dark / 0.2).min(1.), false, |a, f| { own(a); a.cfg.paint[2] = (f * 0.2).max(0.008); }); }
+                self.s_head(x, &mut y, w, "ثيمات جاهزة");
+                let cw = (w - 2. * 10.) / 3.;
+                for (i, (name, id, p, acc)) in READY.into_iter().enumerate() {
+                    let a = r(x + w - (i % 3 + 1) as f32 * cw - (i % 3) as f32 * 10., y + (i / 3) as f32 * 98., cw, 66.);
+                    let on = c.theme == id && c.paint == p && c.accent == acc;
+                    let q = themed(id, acc);
+                    let (bg, up) = if p[2] > 0. { (hsv(p[0], p[1], p[2]), hsv(p[0], p[1], p[2] + 0.13)) } else { (q.bg, if id == "light" { 0xcfcfd6 } else { hsv(hue(q.raise), sat(q.raise), 0.24) }) };
+                    // A small home page in its colours.
+                    self.g.fill(a, 12., raw(bg));
+                    self.g.fill(r(a.x + 7., a.y + 7., cw - 14., 27.), 6., raw(up));
+                    self.g.fill(r(a.right() - 37., a.y + 21., 24., 8.), 4., raw(q.acc));
+                    for j in 0..4 { let u = (cw - 14. - 15.) / 4.; self.g.fill(r(a.x + 7. + j as f32 * (u + 5.), a.y + 40., u, 19.), 4., raw(up)); }
+                    self.g.stroke(a, 12., C(0xffffff, if on { 1. } else if self.hov(a) { 0.5 } else { 0.14 }), if on { 2.5 } else { 1. });
+                    self.g.text(name, r(a.x, a.bottom() + 3., cw, 22.), t(12.5, W::Bold, if on { HI } else { MUTED }).center());
+                    self.hit(r(a.x, a.y, cw, 92.), move |a| { a.mark(); a.cfg.theme = id.into(); (a.cfg.paint, a.cfg.accent) = (p, acc); a.save_cfg(); crate::apply_theme(a); });
+                }
+                y += READY.len().div_ceil(3) as f32 * 98. + 6.;
+                let back = if l.glow { 3 } else { l.back };
+                self.s_pick(x, &mut y, w, "خلفية الصفحات", back, vec![("سادة", 0), ("ضوء", 3), ("تدرج", 1), ("ضوئين", 2)], |a, v| (a.cfg.look.glow, a.cfg.look.back) = (v == 3, if v == 3 { 0 } else { v }));
                 self.s_pick(x, &mut y, w, "الزجاج السائل", c.glass, vec![("شفاف", 1), ("ضبابي", 2), ("إيقاف", 0)], |a, v| a.cfg.glass = v);
-                self.s_flag(x, &mut y, w, "إضاءة خلف الصفحات", l.glow, |a, v| a.cfg.look.glow = v);
+                let more = self.studio_more;
+                self.button(r(x, y, w, 40.), if more { icons::CLOSE } else { icons::PLUS }, if more { "إخفاء التفاصيل" } else { "تحكم أدق بالألوان" }, false, |a| a.studio_more = !a.studio_more);
+                y += 52.;
+                if more {
+                    self.s_pick(x, &mut y, w, "الألوان تتبع الصورة", l.ambient, vec![("قوي", 2), ("خفيف", 1), ("إيقاف", 0)], |a, v| a.cfg.look.ambient = v);
+                    let acc = self.pal().acc;
+                    self.s_slide(x, &mut y, w, "لون التمييز", String::new(), hue(acc), true, |a, f| { let s = sat(a.pal().acc); a.cfg.accent = hsv(f.min(0.995), if s > 0.1 { s } else { 0.62 }, 1.); });
+                    self.s_slide(x, &mut y, w, "قوة لون التمييز", format!("{:.0}%", sat(acc) * 100.), sat(acc), false, |a, f| { let h = hue(a.pal().acc); a.cfg.accent = hsv(h, f.max(0.02), 1.); });
+                    if !light {
+                        self.s_slide(x, &mut y, w, "لون الخلفية", String::new(), p[0], true, |a, f| { own(a); a.cfg.paint[0] = f.min(0.995); if a.cfg.paint[1] < 0.2 { a.cfg.paint[1] = 0.45; } });
+                        self.s_slide(x, &mut y, w, "قوة لون الخلفية", format!("{:.0}%", p[1] * 125.), p[1] / 0.8, false, |a, f| { own(a); a.cfg.paint[1] = f * 0.8; });
+                    }
+                }
             }
             2 => {
                 self.s_slide(x, &mut y, w, "حجم البوسترات", format!("{}%", c.poster), (c.poster as f32 - 60.) / 110., false, |a, f| a.cfg.poster = (60. + f * 110.).round() as u32);
@@ -337,11 +370,17 @@ impl App {
                 self.s_slide(x, &mut y, w, "استدارة الحواف", format!("{:.0}%", round / 2.2 * 100.), round / 2.2, false, |a, f| a.cfg.look.round = (f * 2.2).max(0.02));
                 let gap = self.gap();
                 self.s_slide(x, &mut y, w, "المسافة بين البطاقات", format!("{gap:.0}"), (gap - 2.) / 42., false, |a, f| a.cfg.look.space = 2. + f * 42.);
+                self.s_pick(x, &mut y, w, "حجم الواجهة", c.scale, vec![("90%", 90), ("100%", 100), ("115%", 115), ("130%", 130)], |a, v| { a.cfg.scale = v; crate::rescale(a); });
+                self.s_pick(x, &mut y, w, "نوع الخط", l.plain, vec![("ممطط", false), ("عادي", true)], |a, v| a.cfg.look.plain = v);
+                self.s_pick(x, &mut y, w, "عناوين الصفوف", l.head, vec![("صغير", 1), ("وسط", 0), ("كبير", 2)], |a, v| a.cfg.look.head = v);
                 self.s_pick(x, &mut y, w, "العرض الكبير في الرئيسية", l.hero, vec![("عادي", 0), ("كامل", 1), ("إطار", 2), ("بدون", 3)], |a, v| a.cfg.look.hero = v);
                 if l.hero < 3 { self.s_slide(x, &mut y, w, "ارتفاع العرض الكبير", format!("{:.0}%", l.tall * 100.), (l.tall - 0.7) / 0.7, false, |a, f| a.cfg.look.tall = 0.7 + f * 0.7); }
+                if l.hero < 3 { self.s_pick(x, &mut y, w, "تبديل العرض الكبير", l.turn, vec![("5 ث", 5), ("9 ث", 9), ("20 ث", 20), ("ثابت", 0)], |a, v| { a.cfg.look.turn = v; a.hero_at = std::time::Instant::now(); }); }
                 self.s_pick(x, &mut y, w, "شكل البطاقات", l.wide, vec![("بوستر طولي", false), ("صورة عريضة", true)], |a, v| a.cfg.look.wide = v);
                 self.s_pick(x, &mut y, w, "البطاقة تحت المؤشر", l.hover, vec![("ترتفع وتلمع", 1), ("تكبر", 0), ("ثابتة", 2)], |a, v| a.cfg.look.hover = v);
                 self.s_flag(x, &mut y, w, "أسماء تحت البطاقات", c.titles, |a, v| a.cfg.titles = v);
+                self.s_flag(x, &mut y, w, "التقييم على البطاقة", l.stars, |a, v| a.cfg.look.stars = v);
+                self.s_flag(x, &mut y, w, "خط خفيف حول البطاقات", l.edge, |a, v| a.cfg.look.edge = v);
                 self.s_flag(x, &mut y, w, "صور مصغرة للعرض الكبير", l.thumbs, |a, v| a.cfg.look.thumbs = v);
                 self.s_flag(x, &mut y, w, "العرض الكبير يدخل بحركة", l.settle, |a, v| { a.cfg.look.settle = v; a.hero_at = std::time::Instant::now(); });
                 self.s_flag(x, &mut y, w, "كلام العرض الكبير في النص", l.mid, |a, v| a.cfg.look.mid = v);
@@ -375,10 +414,18 @@ impl App {
         self.g.text(name, r(a.x, a.bottom() + 5., a.w, 24.), if own { st } else { st.verbatim() });
     }
 }
+fn dark(a: &mut App) { if a.cfg.theme == "light" { a.cfg.theme = "midnight".into(); crate::apply_theme(a); } }
+/// A theme by chance whose highlight goes with its background: near it, a third of the circle away, or opposite.
+fn chance(n: u32) -> ([f32; 3], u32, u8) {
+    let part = |k: u32, m: u32| (n / k % m) as f32 / (m - 1).max(1) as f32;
+    let h = part(1, 97);
+    let away = [0., 0.08, 0.33, 0.5][(n / 97 % 4) as usize];
+    ([h * 0.99, 0.3 + part(389, 13) * 0.4, 0.04 + part(5051, 11) * 0.09], hsv(h + away, 0.35 + part(1553, 7) * 0.3, 1.), (n / 701 % 3) as u8)
+}
 /// Starts a background of the user's own from the theme's.
 fn own(a: &mut App) {
-    if a.cfg.theme == "light" { a.cfg.theme = "midnight".into(); crate::apply_theme(a); }
-    if a.cfg.paint[2] == 0. { a.cfg.paint = [a.cfg.paint[0], 0.45, 0.1]; }
+    dark(a);
+    if a.cfg.paint[2] == 0. { let b = theme(&a.cfg.theme).bg; a.cfg.paint = [hue(b), sat(b).min(0.8), bright(b)]; }
 }
 
 #[cfg(test)]
@@ -398,6 +445,15 @@ mod tests {
     fn colours() {
         assert_eq!((hsv(0., 1., 1.), hsv(1. / 3., 1., 1.), hsv(2. / 3., 1., 1.), hsv(0.2, 0., 1.)), (0xff0000, 0x00ff00, 0x0000ff, 0xffffff));
         for h in [0.05, 0.3, 0.55, 0.9] { assert!((hue(hsv(h, 0.6, 1.)) - h).abs() < 0.01); }
+    }
+    #[test]
+    fn themes_read_well() {
+        let light = |c: u32| 0.3 * (c >> 16 & 255) as f32 + 0.59 * (c >> 8 & 255) as f32 + 0.11 * (c & 255) as f32;
+        for n in (0..10_000_000).step_by(9973) {
+            let (p, acc, back) = chance(n);
+            assert!(light(hsv(p[0], p[1], p[2])) < 45. && light(acc) > 90. && back < 3, "{n}: {p:?} {acc:06x}");
+        }
+        for (i, a) in READY.iter().enumerate() { assert_eq!(theme(a.1).id, a.1); assert!(READY[..i].iter().all(|b| b.0 != a.0 && (b.1, b.2, b.3) != (a.1, a.2, a.3))); }
     }
     #[test]
     fn order_of_rows() {

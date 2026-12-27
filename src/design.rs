@@ -33,9 +33,23 @@ pub struct Look {
     pub thumbs: bool, pub settle: bool,
     /// Set by hand: corners, space between cards (0 leaves both to the choices above) and height of the big picture.
     pub round: f32, pub space: f32, pub tall: f32,
+    /// Behind the pages: 0 plain, 1 a rising gradient, 2 two lights.
+    pub back: u8,
+    /// Labels in ordinary letterforms instead of elongated ones.
+    pub plain: bool,
+    /// Size of row titles: 0 normal, 1 small, 2 large.
+    pub head: u8,
+    /// A thin line around cards, and the rating on them.
+    pub edge: bool, pub stars: bool,
+    /// Seconds until the big picture changes; 0 leaves it.
+    pub turn: u8,
+}
+impl Look {
+    /// This layout with the finer choices of `o`, which have nothing to do with where things sit.
+    pub fn with(self, o: &Look) -> Look { Look { back: o.back, plain: o.plain, head: o.head, edge: o.edge, stars: o.stars, turn: o.turn, ..self } }
 }
 impl Default for Look { fn default() -> Self { DESIGNS[0].1 } }
-const fn look(nav: u8, hero: u8, wide: bool, corners: u8, strip: bool) -> Look { Look { nav, hero, wide, corners, strip, mid: false, rank: false, air: 0, glow: false, float: false, ambient: 1, hover: 1, thumbs: true, settle: true, round: 0., space: 0., tall: 1. } }
+const fn look(nav: u8, hero: u8, wide: bool, corners: u8, strip: bool) -> Look { Look { nav, hero, wide, corners, strip, mid: false, rank: false, air: 0, glow: false, float: false, ambient: 1, hover: 1, thumbs: true, settle: true, round: 0., space: 0., tall: 1., back: 0, plain: false, head: 0, edge: false, stars: false, turn: 9 } }
 pub const DESIGNS: [(&str, Look); 12] = [
     ("كلاسيكي", look(0, 0, false, 2, false)),
     ("سينما", look(2, 1, true, 1, true)),
@@ -64,17 +78,32 @@ impl App {
     /// Light from the top, under everything else on the page.
     pub fn glow(&self) {
         let (w, h) = (self.g.w, self.g.h);
-        if self.cfg.look.ambient > 0 && self.mood_k > 0.01 && self.cfg.theme != "light" && self.page != Page::Details {
+        if self.cfg.look.ambient > 0 && self.mood_now() > 0. && self.mood_k > 0.01 && self.cfg.theme != "light" && self.page != Page::Details {
             let k = self.mood_k * if self.cfg.look.ambient == 2 { 0.3 } else { 0.16 };
             let c = raw(self.mood_hex(230.));
             // The home page has its big picture at the top.
             if self.page != Page::Home { self.g.light(r(0., 0., w, h), 0., (w * 0.8, -h * 0.1), h * 0.95, c.a(k), false); }
             self.g.light(r(0., 0., w, h), 0., (w * 0.12, h * 1.12), h * 0.5, c.a(k), false);
         }
+        match self.cfg.look.back {
+            1 => self.g.grad(r(0., h * 0.62, w, h * 0.38 + 1.), ACC.a(0.), ACC.a(0.16), false),
+            2 => {
+                // The home page has its big picture at the top.
+                if self.page != Page::Home { self.g.light(r(0., 0., w, h), 0., (w * 0.1, 0.), h * 0.7, ACC.a(0.17), false); }
+                self.g.light(r(0., 0., w, h), 0., (w * 0.85, h * 1.08), h * 0.46, ACC.a(0.2), false);
+            }
+            _ => {}
+        }
         if self.cfg.look.glow { self.g.grad(r(0., 0., self.g.w, self.g.h * 0.7), ACC.a(0.13), ACC.a(0.), false); }
     }
     pub fn apply_corners(&self) { set_corners(if self.cfg.look.round > 0. { self.cfg.look.round } else { [0.28, 0.62, 1., 1.6][self.cfg.look.corners.min(3) as usize] }) }
 
+    /// How far the picture colours the app. Softly, it leaves a colour the user chose alone.
+    pub fn mood_now(&self) -> f32 {
+        let c = &self.cfg;
+        let bg = if c.paint[2] > 0. && c.theme != "light" { crate::studio::hsv(c.paint[0], c.paint[1], c.paint[2]) } else { theme(&c.theme).bg };
+        if c.look.ambient == 2 { 0.5 } else if crate::studio::sat(bg) > 0.2 { 0. } else { 0.26 }
+    }
     /// The picture's colour at a given brightness.
     pub fn mood_hex(&self, top: f32) -> u32 {
         let m = self.mood.iter().fold(1f32, |a, b| a.max(*b));
@@ -224,6 +253,7 @@ impl App {
         let th = tw * 0.52;
         for (i, (name, l)) in DESIGNS.into_iter().enumerate() {
             let a = r(w - 230. - (i % 3 + 1) as f32 * tw - (i % 3) as f32 * 14., *y + 36. + (i / 3) as f32 * (th + 46.), tw, th);
+            let l = l.with(&self.cfg.look);
             let (on, h) = (self.cfg.look == l, self.hov(r(a.x, a.y, a.w, a.h + 34.)));
             set_corners(1.);
             self.sketch(a, l);

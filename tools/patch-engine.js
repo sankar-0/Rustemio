@@ -3,6 +3,8 @@
 // the one it was taken from stays away from it for a while. Also, a slow peer is asked for a few blocks only: with a long
 // queue it would sit on them for many seconds.
 // New peers have a moment to show what they can do.
+// The more peers there were, the less was asked of each: five blocks at a time from thirty peers on, so a peer across the sea
+// that could send 5 MB a second sent 0.7. Now each is asked for what it sends in half a second.
 // And files are marked as sparse before anything is written. The index of a film often lies at its very end, and Windows fills
 // everything before the first write with zeros otherwise: 16 GB of them for a 16 GB film, during which nothing else gets done.
 // node tools/patch-engine.js <server.js> [<where to>]
@@ -40,6 +42,38 @@ if (!s.includes(MARK)) {
     'if (!pieces[index] || critical[index] && wire._gave && Date.now() < wire._gave[index]) return !1;\n                var p = pieces[index], reservation = p.reserve();');
   put('var maxRequests = getRequestsNumber();',
     'var maxRequests = getRequestsNumber(), pace = wire.downloadSpeed(); pace < 1e5 && wire.downloaded && Date.now() - (wire._since || (wire._since = Date.now())) > 2500 && (maxRequests = Math.min(maxRequests, 4 + Math.ceil(pace / piece.BLOCK_SIZE)));');
+}
+const DEPTH = '/* rustemio: by speed */';
+if (!s.includes(DEPTH)) {
+  put('pace = wire.downloadSpeed(); pace < 1e5', 'pace = wire.downloadSpeed(), top = topSpeed(wire, pace); pace < 1e5');
+  put('(maxRequests = Math.min(maxRequests, 4 + Math.ceil(pace / piece.BLOCK_SIZE)));',
+    '(maxRequests = Math.min(maxRequests, 4 + Math.ceil(pace / piece.BLOCK_SIZE))), top >= 1e5 && (maxRequests = Math.max(maxRequests, Math.min(250, Math.ceil(.5 * top / piece.BLOCK_SIZE)))), top && waiting() && (maxRequests = Math.min(maxRequests, 5 + Math.ceil(.5 * top / piece.BLOCK_SIZE)));');
+  put('delayupdatetick = _.debounce(onupdatetick, 500), onrequest =',
+    `delayupdatetick = _.debounce(onupdatetick, 500), topSpeed = function(wire, pace) { ${DEPTH}
+                var now = Date.now(), gone = wire.requests.length ? (now - (wire._topAt || now)) / 1e4 : 0;
+                return wire._topAt = now, wire._top = Math.max(pace, (wire._top || 0) * Math.exp(-gone));
+            }, waits = engine._waits = [], waitAt = 0, waitNow = !1, waiting = function() {
+                var now = Date.now();
+                if (now - waitAt < 20) return waitNow;
+                waitAt = now;
+                for (var i = waits.length - 1; i >= 0; i--) (!pieces[waits[i]] || !engine.selection.some((function(s) {
+                    return s.from <= waits[i] && waits[i] <= s.to;
+                }))) && waits.splice(i, 1);
+                return waitNow = waits.length > 0;
+            }, onrequest =`);
+  put('for (var i = 0; i < (width || 1); i++) critical[piece + i] = !0;',
+    `for (var i = 0; i < (width || 1); i++) critical[piece + i] = !0;
+            var left = engine.pieces && engine.pieces[piece];
+            if (!left) return;
+            engine._waits.indexOf(piece) < 0 && engine._waits.push(piece);
+            // Nobody works on it yet: the place in the film changed. What was asked for ahead of that makes room.
+            left.buffered || (engine.reservations[piece] || []).some(Boolean) || wires.forEach((function(wire) {
+                wire.requests.slice(2).filter((function(q) {
+                    return !critical[Math.floor((q.piece * verificationLen + q.offset) / engine.torrent.pieceLength)];
+                })).forEach((function(q) {
+                    wire.cancel(q.piece, q.offset, q.length);
+                }));
+            }));`);
 }
 const SPARSE = '/* rustemio: sparse */';
 if (!s.includes(SPARSE)) {

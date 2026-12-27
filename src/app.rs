@@ -186,7 +186,7 @@ pub struct App {
     pub rows: Vec<Row>, pub ar_rows: Vec<Row>, pub cont: Rc<Vec<Rc<Card>>>, pub search_rows: Vec<Row>, pub found: Vec<Rc<Card>>, pub story: Vec<Rc<Card>>, pub story_on: u8, pub story_first: bool, pub looking: bool, pub art_at: Option<(String, Instant)>, pub query: String, search_at: Option<Instant>,
     pub disc: Rc<Vec<Rc<Card>>>, pub lib: Rc<Vec<Rc<Card>>>, pub det: Det, pub season: u32, pub show_src: bool,
     pub hero: usize, pub hero_at: Instant, addons_seen: Vec<url::Url>, pub toast: Option<(String, Instant)>, pub up: crate::update::Updates,
-    pub login: Login, warm_home: bool, pub sorted: Option<(Instant, (String, usize, u32), Vec<Src>)>, pub no_cursor: bool, pub studio: bool, pub studio_tab: u8, pub studio_len: f32, pub undo: Vec<crate::studio::Style>, in_studio: bool, pub mood: [f32; 3], pub mood_k: f32, pub mood_want: Option<u32>, seen_page: (Page, String), page_at: Instant, pub over: Vec<(R, f32)>, pub over_sent: String, pub film_glass: Option<bool>, pub revived: Option<Instant>, pub src_over: Option<(usize, StreamSource)>, pub swaps: Option<(String, u8)>, pub warms: Vec<crate::race::Warm>,
+    pub login: Login, warm_home: bool, pub sorted: Option<(Instant, (String, usize, u32), Vec<Src>)>, pub no_cursor: bool, pub studio: bool, pub studio_tab: u8, pub studio_more: bool, pub studio_len: f32, pub undo: Vec<crate::studio::Style>, in_studio: bool, pub mood: [f32; 3], pub mood_k: f32, pub mood_want: Option<u32>, seen_page: (Page, String), page_at: Instant, pub over: Vec<(R, f32)>, pub over_sent: String, pub film_glass: Option<bool>, pub revived: Option<Instant>, pub src_over: Option<(usize, StreamSource)>, pub swaps: Option<(String, u8)>, pub warms: Vec<crate::race::Warm>,
     /// Where the pointer last really moved to, and when it last moved at all.
     still: (f32, f32), still_at: Instant,
     pub tx: mpsc::Sender<Job>, jobs: mpsc::Receiver<Job>,
@@ -322,7 +322,7 @@ impl App {
             hover_card: None, card_seen: false,
             rows: vec![], ar_rows: vec![], cont: Default::default(), search_rows: vec![], found: vec![], story: vec![], story_on: 0, story_first: false, looking: false, art_at: None, query: String::new(), search_at: None,
             disc: Default::default(), lib: Default::default(), det: Det::default(), season: 1, show_src: false,
-            hero: 0, hero_at: now, addons_seen: vec![], toast: None, up: Default::default(), login: Login::default(), warm_home: false, sorted: None, no_cursor: false, studio: false, studio_tab: 0, studio_len: 0., undo: vec![], in_studio: false, mood: [0.; 3], mood_k: 0., mood_want: None, seen_page: (Page::Home, String::new()), page_at: now, over: vec![], over_sent: String::new(), film_glass: None, revived: None, src_over: None, swaps: None, warms: vec![], still: (-1., -1.), still_at: now, tx, jobs, link_poll: None, fullscreen: None, active: true, addons_tab: 0, quit: false, set_tab: 7, want_full: false, full_ours: false, sure: false, last_hash: None, cfg,
+            hero: 0, hero_at: now, addons_seen: vec![], toast: None, up: Default::default(), login: Login::default(), warm_home: false, sorted: None, no_cursor: false, studio: false, studio_tab: 0, studio_more: false, studio_len: 0., undo: vec![], in_studio: false, mood: [0.; 3], mood_k: 0., mood_want: None, seen_page: (Page::Home, String::new()), page_at: now, over: vec![], over_sent: String::new(), film_glass: None, revived: None, src_over: None, swaps: None, warms: vec![], still: (-1., -1.), still_at: now, tx, jobs, link_poll: None, fullscreen: None, active: true, addons_tab: 0, quit: false, set_tab: 7, want_full: false, full_ours: false, sure: false, last_hash: None, cfg,
             extra: Default::default(), lists: HashMap::new(), list: String::new(), sets: Default::default(), sets_asked: false, det_len: 780., src_q: 0, src_menu: false, src_rest: None, sub_drag: None, sub_top: 0., origin: Default::default(), played: load("sources").ok().flatten().unwrap_or_default(),
             play_at: std::env::var("RUSTEMIO_PLAY").ok().and_then(|s| { let v: Vec<&str> = s.split(' ').collect(); Some((v.first()?.to_string(), v.get(1)?.to_string(), v.get(2)?.to_string(), v.get(3)?.parse().ok()?)) }),
         };
@@ -752,7 +752,7 @@ impl App {
         self.tick_update();
         self.tick_warm();
         if self.toast.as_ref().is_some_and(|t| t.1.elapsed().as_secs() > 4) { self.toast = None; self.dirty = true; }
-        if self.page == Page::Home && self.pl.is_none() && self.active && self.hero_at.elapsed().as_secs() >= 9 { self.hero += 1; self.hero_at = Instant::now(); self.dirty = true; }
+        if self.page == Page::Home && self.pl.is_none() && self.active && self.cfg.look.turn > 0 && self.hero_at.elapsed().as_secs() >= self.cfg.look.turn as u64 { self.hero += 1; self.hero_at = Instant::now(); self.dirty = true; }
         // Hand memory back once nothing has played for a while.
         if self.pl.is_none() {
             if self.mpv.is_some() && self.pre.is_none() && self.mpv_idle.elapsed().as_secs() > 45 { self.mpv = None; }
@@ -805,7 +805,7 @@ impl App {
         let mut p = themed(if self.pl.is_some() && c.theme == "light" { "midnight" } else { &c.theme }, c.accent);
         if c.paint[2] > 0. && c.theme != "light" { let f = |v: f32| crate::studio::hsv(c.paint[0], c.paint[1], c.paint[2] + v); (p.bg, p.panel, p.raise) = (f(0.), f(0.035), f(0.07)); }
         if self.mood_k > 0.01 && self.pl.is_none() {
-            let k = self.mood_k * if c.look.ambient == 2 { 0.5 } else { 0.26 };
+            let k = self.mood_k * self.mood_now();
             let mix = |a: u32, b: u32| [16, 8, 0].iter().fold(0, |o, s| o << 8 | ((a >> s & 255) as f32 * (1. - k) + (b >> s & 255) as f32 * k).round() as u32);
             if c.theme == "light" { let soft = |v: f32| self.mood.map(|x| (255. - (255. - x) * v) as u32).iter().fold(0, |a, x| a << 8 | x); (p.bg, p.raise) = (mix(p.bg, soft(0.3)), mix(p.raise, soft(0.4))); }
             else { (p.bg, p.panel, p.raise) = (mix(p.bg, self.mood_hex(84.)), mix(p.panel, self.mood_hex(100.)), mix(p.raise, self.mood_hex(118.))); }
@@ -847,6 +847,7 @@ impl App {
         set_pal(self.pal());
         self.g.mirror((lang::en() && self.pl.is_none()).then_some(self.g.w));
         self.apply_corners();
+        self.g.set_straight(self.cfg.look.plain);
         self.g.begin(if clear { C(0, 0.) } else { BG });
         let full = r(0., 0., self.g.w, self.g.h);
         self.clip = vec![full];
@@ -1065,6 +1066,12 @@ impl App {
                 self.g.circle(cx, cy, 25., ACC.a(k));
                 self.g.icon(icons::PLAY, cx + 1., cy, 23., ONA.a(k), true);
             }
+        }
+        if self.cfg.look.edge && k < 0.99 { self.g.stroke(a, 10., C(0xffffff, 0.22 * (1. - k)), 1.); }
+        if self.cfg.look.stars && c.badge == 0 && !c.rating.is_empty() {
+            let q = r(a.right() - 58., a.y + 8., 50., 23.);
+            self.g.fill(q, 9., raw(0).a(0.68));
+            self.g.text(&format!("★ {}", c.rating), q, t(12., W::Bold, raw(0xffffff)).center().mid().verbatim());
         }
         if c.progress > 0. {
             let b = r(a.x + 10., a.bottom() - 12., a.w - 20., 4.);

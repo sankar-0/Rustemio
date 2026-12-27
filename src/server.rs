@@ -81,10 +81,11 @@ impl Server {
             for line in BufReader::new(out).lines().map_while(Result::ok) {
                 let Some(base) = line.split("EngineFS server started at ").nth(1) else { continue };
                 let base = base.trim().trim_end_matches('/').to_string();
+                // Above `soft` the server looks for no more peers: a 4K film needs more than 4 MB a second.
                 let (soft, hard, conns, shake, req) = [
                     (2_621_440, 3_670_016, 55, 20_000, 4_000),
-                    (4_194_304, 39_321_600, 200, 20_000, 4_000),
-                    (8_388_608, 78_643_200, 400, 25_000, 6_000),
+                    (20_971_520, 78_643_200, 200, 20_000, 4_000),
+                    (62_914_560, 157_286_400, 400, 25_000, 6_000),
                 ][speed.min(2) as usize];
                 let body = serde_json::json!({ "cacheSize": cache, "btDownloadSpeedSoftLimit": soft, "btDownloadSpeedHardLimit": hard,
                     "btMaxConnections": conns, "btHandshakeTimeout": shake, "btRequestTimeout": req, "btMinPeersForStable": 10 });
