@@ -66,9 +66,11 @@ impl App {
         }
     }
     pub fn row_h(&self) -> f32 { self.poster_h() + if self.cfg.look.air == 2 { 132. } else { 104. } }
+    /// Titles that take turns at the top of the home page.
+    pub fn hero_pick(&self) -> Vec<Rc<Card>> { (0..4).flat_map(|i| self.rows.iter().take(2).filter_map(move |r| r.cards.get(i).cloned())).filter(|c| c.bg.is_some()).collect() }
     fn hero_view(&mut self, a: R, off: f32) {
         if a.bottom() < 0. { return }
-        let pick: Vec<Rc<Card>> = (0..4).flat_map(|i| self.rows.iter().take(2).filter_map(move |r| r.cards.get(i).cloned())).filter(|c| c.bg.is_some()).collect();
+        let pick = self.hero_pick();
         if pick.is_empty() { return }
         let n = self.hero % pick.len();
         let c = pick[n].clone();
@@ -508,7 +510,7 @@ impl App {
             }
             if hv && !playing { self.race_hover(s); }
             let s = s.clone();
-            self.hit(a, move |a| if a.pl.is_some() { a.change_src(s.clone()) } else { a.play_src(s.clone()) });
+            self.hit(a, move |a| if a.pl.is_some() { a.switch_src(s.clone()) } else { a.play_src(s.clone()) });
         }
         self.unclip();
         if self.src_menu && qs.len() > 1 {
@@ -561,6 +563,7 @@ impl App {
             let a = r(area.x, area.y + i as f32 * rh - off, area.w, rh - 8.);
             if a.bottom() < area.y || a.y > area.bottom() { continue }
             let hv = self.hov(a);
+            if !soon_at(e.date) { self.ep_seen(&e.id); }
             if hv && !soon_at(e.date) { self.intend(&e.id); }
             let n = names.get(&e.id);
             let name = n.map(|n| n.name.clone()).filter(|n| !n.is_empty()).unwrap_or(e.name.clone());
@@ -797,11 +800,14 @@ impl App {
                 self.opt(&mut y, "متى تطلع مصادر الفيلم", "", c.src_first, vec![("بعد زر شاهد", false), ("مع فتح الصفحة", true)], |a, v| { a.cfg.src_first = v; a.save_cfg(); });
                 self.opt(&mut y, "تجهيز الحلقة مسبقًا", "تنفتح في الخلفية قبل ما تضغط، فتبدأ فورًا. يستهلك بيانات أكثر", c.preload, vec![("مع فتح الصفحة", 2), ("مع المرور عليها", 1), ("إيقاف", 0)], |a, v| { a.cfg.preload = v; a.save_cfg(); });
                 self.on_off(&mut y, "محرك التشغيل جاهز دائمًا", "يشتغل مع فتح التطبيق ويبدأ بأعمال «أكمل المشاهدة» قبل ما تضغط. يستهلك ذاكرة وبيانات أكثر", c.quick, |a, v| { a.cfg.quick = v; a.save_cfg(); });
+                self.on_off(&mut y, "التعارف المسبق", "يتصل بمصادر البوسترات القريبة من الماوس قبل ما تضغط، وما ينزّل شي منها. دخول أسرع واتصالات أكثر", c.greet, |a, v| { a.cfg.greet = v; a.save_cfg(); });
                 self.opt(&mut y, "اختيار المصدر", "الأسرع يبدأ بأول مصدر مناسب، والأفضل ينتظر باقي الإضافات", c.pick, vec![("الأسرع", 150), ("متوازن", 400), ("الأفضل", 2500)], |a, v| { a.cfg.pick = v; a.save_cfg(); });
                 self.opt(&mut y, "التخزين أثناء التشغيل", "الأكبر يتحمل النت المتقطع ويستهلك ذاكرة أكثر", c.buffer, vec![("40 م.ب", 40), ("80 م.ب", 80), ("250 م.ب", 250)], |a, v| { a.cfg.buffer = v; a.save_cfg(); });
                 self.opt(&mut y, "الجودة المفضلة", "زر شاهد يبدأ بهذي الجودة، وينزل لغيرها إذا ما توفرت أو ما اشتغلت", c.quality, vec![("720p", 720), ("1080p", 1080), ("4K", 2160)], |a, v| { a.cfg.quality = v; a.save_cfg(); });
                 self.opt(&mut y, "سرعة التورنت", "الأعلى يفتح اتصالات أكثر", c.torrent, vec![("متوازن", 0), ("سريع", 1), ("الأسرع", 2)], |a, v| { a.cfg.torrent = v; a.save_cfg(); if a.pl.is_none() { a.server.stop(); } });
                 self.on_off(&mut y, "الانتقال التلقائي", "يجرّب المصدر التالي إذا تعطل الأول", c.auto_fallback, |a, v| { a.cfg.auto_fallback = v; a.save_cfg(); });
+                self.on_off(&mut y, "تجنّب الملفات المضغوطة زيادة", "بعضها مكتوب عليه 1080p وحجمه صغير، فتطلع فيه مربعات. نختار غيرها إذا توفر", c.no_thin, |a, v| { a.cfg.no_thin = v; a.save_cfg(); a.again_details(); });
+                self.on_off(&mut y, "تنعيم تدرج الألوان", "يخفي الخطوط والمربعات الخفيفة في السماء والمشاهد الغامقة", c.smooth, |a, v| { a.cfg.smooth = v; a.save_cfg(); a.mpv = None; });
                 self.on_off(&mut y, "تبديل المصدر البطيء", "إذا تأخر أو قطّع، ننتقل لأسرع منه بنفس الجودة ومن نفس اللحظة", c.swap, |a, v| { a.cfg.swap = v; a.save_cfg(); });
                 self.on_off(&mut y, "الحلقة التالية تلقائيًا", "", s.binge_watching, |a, v| a.settings(|s| s.binge_watching = v));
                 self.opt(&mut y, "تخطي المقدمة", "الأوقات من فصول الملف، ثم من موقعي IntroDB وTheIntroDB", c.skip, vec![("زر", 0), ("تلقائي", 1), ("إيقاف", 2)], |a, v| { a.cfg.skip = v; a.save_cfg(); });
@@ -853,7 +859,8 @@ impl App {
             }
             2 => {
                 let l = |x: &str| Some(x.to_string());
-                self.opt(&mut y, "لغة الصوت", "الأصلية: لغة العمل نفسه، وما تشتغل الدبلجة الروسية إلا إذا ما فيه غيرها", s.audio_language.clone(), vec![("الأصلية", None), ("العربية", l("ara")), ("الإنجليزية", l("eng")), ("اليابانية", l("jpn"))], |a, v| { a.settings(|s| s.audio_language = v); a.mpv = None; });
+                self.opt(&mut y, "اللغة المفضلة", "يدخلك على مصدر فيه هذي اللغة ويشغل الصوت عليها. الأصلية: لغة العمل نفسه", s.audio_language.clone(), vec![("الأصلية", None), ("العربية", l("ara")), ("الإنجليزية", l("eng")), ("اليابانية", l("jpn"))], |a, v| { a.settings(|s| s.audio_language = v); a.mpv = None; });
+                self.on_off(&mut y, "المصدر حسب اللغة", "المصادر اللي فيها لغتك المفضلة قبل غيرها، وبنفس الجودة اللي اخترتها", c.src_lang, |a, v| { a.cfg.src_lang = v; a.save_cfg(); });
                 self.opt(&mut y, "أقصى مستوى للصوت", "", c.vol_max, vec![("100%", 100), ("150%", 150), ("200%", 200)], |a, v| { a.cfg.vol_max = v; a.cfg.volume = a.cfg.volume.min(v as f64); a.save_cfg(); a.mpv = None; });
                 self.on_off(&mut y, "توحيد مستوى الصوت", "يرفع الكلام الهادي ويخفض الأصوات العالية، مناسب لليل", c.even, |a, v| { a.cfg.even = v; a.save_cfg(); a.mpv = None; });
                 self.on_off(&mut y, "صوت محيطي", "للسماعات 5.1 و7.1", s.surround_sound, |a, v| { a.settings(|s| s.surround_sound = v); a.mpv = None; });
@@ -905,11 +912,15 @@ impl App {
                 self.action(&mut y, "مجلد البيانات", "إعداداتك ومكتبتك والملفات المؤقتة", "", "افتح", |_| crate::open_folder(&crate::env::DATA));
             }
             9 => {
+                self.on_off(&mut y, "نتابع سوا", "زر فوق يفتح غرفة بكود، وتتابع مع أخوياك نفس الفلم أو الحلقة بنفس الثانية", c.party, |a, v| { a.cfg.party = v; a.save_cfg(); });
+                if c.party { self.on_off(&mut y, "نفس مصدر اللي شغّل", "تكونون على نفس النسخة، وهذا أدق للتزامن. طفّها ويختار التطبيق أنسب مصدر لك", c.party_same, |a, v| { a.cfg.party_same = v; a.save_cfg(); }); }
+                if c.party { self.on_off(&mut y, "رسائل الغرفة فوق الفلم", "تطلع ثواني وتختفي", c.party_pop, |a, v| { a.cfg.party_pop = v; a.save_cfg(); }); }
                 self.on_off(&mut y, "المصادر الأسرع أولًا", "من الأسرع للأبطأ: الجاهز بسرعته المقاسة، وبعده الأكثر مشاركين. طفّها ويصير الترتيب حسب الجودة", c.by_speed, |a, v| { a.cfg.by_speed = v; a.sorted = None; a.save_cfg(); });
                 self.on_off(&mut y, "ترتيب معلومات المصادر", "الجودة والمشاركين والحجم والصوت واللغات بأيقونات، بدل نص الإضافة", c.src_tidy, |a, v| { a.cfg.src_tidy = v; a.save_cfg(); });
                 self.on_off(&mut y, "فاجئني", "زر في صفحة استكشف يفتح لك عمل عشوائي", c.lucky, |a, v| { a.cfg.lucky = v; a.save_cfg(); });
                 self.on_off(&mut y, "المنصات", "صف نتفليكس وديزني وغيرها في الرئيسية", c.services, |a, v| { a.cfg.services = v; a.save_cfg(); });
                 self.on_off(&mut y, "سلاسل الأفلام", "صف في الرئيسية يجمع أفلام كل سلسلة في صفحة", c.sets, |a, v| { a.cfg.sets = v; a.save_cfg(); });
+                self.on_off(&mut y, "صفوف الأنمي", "صف أنمي وصف أفلام أنمي في الرئيسية", c.anime, |a, v| { a.cfg.anime = v; a.save_cfg(); });
                 self.on_off(&mut y, "باقي السلسلة", "أجزاء السلسلة الثانية في صفحة الفيلم", c.set_row, |a, v| { a.cfg.set_row = v; a.extra = Default::default(); a.save_cfg(); });
                 self.on_off(&mut y, "صور طاقم العمل", "اضغط على الممثل تنفتح أعماله", c.cast, |a, v| { a.cfg.cast = v; a.extra = Default::default(); a.save_cfg(); });
                 self.on_off(&mut y, "أعمال مشابهة", "من موقع JustWatch", c.similar, |a, v| { a.cfg.similar = v; a.extra = Default::default(); a.save_cfg(); });
@@ -932,7 +943,7 @@ impl App {
             10 => self.updates_tab(&mut y),
             8 => {
                 let left = crate::lang::pick("→  ←", "←  →");
-                let play: [(&str, &str); 13] = [("مسافة", "إيقاف مؤقت وتشغيل"), (left, "تقديم وترجيع"), ("Shift + → ←", "تقديم وترجيع قصير"), ("↑  ↓", "رفع وخفض الصوت"), ("M", "كتم الصوت"), ("S", "قائمة الترجمة"), ("E", "قائمة الحلقات"), ("G", "مزامنة الترجمة"), ("Z  X", "الترجمة أبكر أو أأخر شوي"), ("A", "قائمة الصوت"), ("[  ]", "تبطيء وتسريع"), ("Enter", "تخطي المقدمة أو الحلقة التالية"), ("Esc", "خروج من المشغل")];
+                let play: [(&str, &str); 14] = [("C", "دردشة الغرفة"), ("مسافة", "إيقاف مؤقت وتشغيل"), (left, "تقديم وترجيع"), ("Shift + → ←", "تقديم وترجيع قصير"), ("↑  ↓", "رفع وخفض الصوت"), ("M", "كتم الصوت"), ("S", "قائمة الترجمة"), ("E", "قائمة الحلقات"), ("G", "مزامنة الترجمة"), ("Z  X", "الترجمة أبكر أو أأخر شوي"), ("A", "قائمة الصوت"), ("[  ]", "تبطيء وتسريع"), ("Enter", "تخطي المقدمة أو الحلقة التالية"), ("Esc", "خروج من المشغل")];
                 let page: [(&str, &str); 4] = [("F11", "ملء الشاشة أو الخروج منه"), ("Ctrl + F", "بحث"), ("Ctrl + 1…6", "التنقل بين الصفحات"), ("Shift + ↕", "تمرير الصفوف بالعرض")];
                 self.keys(&mut y, "في المشغل", &play);
                 self.keys(&mut y, "في الصفحات", &page);
@@ -960,13 +971,15 @@ impl App {
         // Only the dialog reacts while it is open.
         self.hit(r(0., 0., w, h), |a| a.back());
         self.g.fill(r(0., 0., w, h), 0., C(0, 0.72));
-        let b = r(w / 2. - 250., h / 2. - 170., 500., 340.);
+        let bh = if self.modal == Modal::Party { self.party_height() } else { 340. };
+        let b = r(w / 2. - 250., (h - bh) / 2., 500., bh);
         self.sheet(b, 24., PANEL);
         self.hit(b, |_| {});
         self.button(r(b.x + 18., b.y + 18., 38., 38.), icons::CLOSE, "", false, |a| a.back());
         let i = r(b.x + 36., b.y, b.w - 72., b.h);
         let btn = r(b.x + b.w / 2. - 110., b.bottom() - 76., 220., 48.);
         match self.modal.clone() {
+            Modal::Party => self.party_modal(b),
             Modal::Login if !self.login.web => {
                 self.g.text("تسجيل الدخول", r(i.x, b.y + 20., i.w, 40.), t(27., W::Black, HI).center());
                 self.g.text("بحساب ستريميو حقك، وتجي معه إضافاتك ومكتبتك", r(i.x, b.y + 60., i.w, 26.), t(15., W::Medium, MUTED).body().center());

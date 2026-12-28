@@ -25,5 +25,7 @@ $refs = 'PresentationCore', 'PresentationFramework', 'WindowsBase' | ForEach-Obj
 & "$net\csc.exe" /nologo /utf8output /codepage:65001 /target:winexe /platform:x64 /optimize+ "/out:$out\RustemioSetup.exe" "/win32icon:$root\assets\rustemio.ico" "/win32manifest:$PSScriptRoot\app.manifest" `
   $refs "/r:$net\System.Xaml.dll" "/r:$net\System.Windows.Forms.dll" "/res:$out\app.z,app" "/res:$out\ico.z,ico" $engine "/res:$root\assets\rustemio.ico,logo" "/res:$PSScriptRoot\setup.xaml,xaml" "/res:$out\RustemioSetup.g.resources,RustemioSetup.g.resources" "$PSScriptRoot\Setup.cs" "$out\Ver.cs"
 if ($LASTEXITCODE) { exit 1 }
-Copy-Item "$out\RustemioSetup.exe" "$root\dist\RustemioSetup.exe" -Force
+# One that is open cannot be overwritten, but it can be moved aside.
+Get-ChildItem "$root\dist\RustemioSetup.old*.exe" -ErrorAction SilentlyContinue | Remove-Item -Force -ErrorAction SilentlyContinue
+try { Copy-Item "$out\RustemioSetup.exe" "$root\dist\RustemioSetup.exe" -Force } catch { Rename-Item "$root\dist\RustemioSetup.exe" "RustemioSetup.old$(Get-Random).exe"; Copy-Item "$out\RustemioSetup.exe" "$root\dist\RustemioSetup.exe" }
 "Done: $root\dist\RustemioSetup.exe (font: $font)"

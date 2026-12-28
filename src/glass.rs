@@ -144,15 +144,16 @@ impl App {
                 let q = self.g.place(a);
                 if self.over.len() < 3 { self.over.push((q, corner(rad, &q))); }
                 self.g.fill(a, rad, C(plain.0, if clear { 0.56 } else { 0.64 }));
-                return self.g.rim(a, rad, 1.);
+                return self.edge(a, rad);
             }
         } else if self.cfg.glass > 0 && self.g.refract(a, rad, if clear { 1.5 } else { 9. }) {
             self.g.fill(a, rad, C(plain.0, if clear { 0.4 } else { 0.5 }));
-            return self.g.rim(a, rad, 1.);
+            return self.edge(a, rad);
         }
         self.g.fill(a, rad, plain);
-        self.g.stroke(a, rad, C(0xffffff, 0.12), 1.);
+        if self.cfg.look.rim { self.g.stroke(a, rad, C(0xffffff, 0.12), 1.); }
     }
+    fn edge(&self, a: R, rad: f32) { if self.cfg.look.rim { self.g.rim(a, rad, 1.); } }
     /// The video engine can do it; asked once.
     fn glass_film(&mut self) -> bool {
         if let Some(b) = self.film_glass { return b }

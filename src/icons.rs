@@ -41,4 +41,5 @@ pub const DICE: &str = r#"<rect x="4" y="4" width="16" height="16" rx="3"/><path
 pub const DROP: &str = r#"<path d="M12 3s6.500 7 6.500 11.500a6.500 6.500 0 0 1-13 0C5.500 10 12 3 12 3z"/><path d="M12 18a3.500 3.500 0 0 0 3.500-3.500"/>"#;
 pub const PEN: &str = r#"<path d="M4 20l1-4.500L16.500 4a2.100 2.100 0 0 1 3 3L8.500 18.500z"/><path d="m14.500 6 3.500 3.500"/>"#;
 pub const GRIP: &str = r#"<path d="M5 8.500h14M5 15.500h14"/>"#;
+pub const PARTY: &str = r#"<circle cx="8.500" cy="8" r="3.500"/><path d="M2 20a6.500 6.500 0 0 1 13 0"/><path d="M15.500 4.800a3.500 3.500 0 0 1 0 6.400M18 14.500a6.500 6.500 0 0 1 4 5.500"/>"#;
 pub const LIST: &str = r#"<path d="M8 6h13M8 12h13M8 18h13M3.500 6h.01M3.500 12h.01M3.500 18h.01"/>"#;

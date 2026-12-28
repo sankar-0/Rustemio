@@ -64,6 +64,16 @@ static class Work {
         foreach (var h in Open(dir)) PostMessageW(h, 0x10, IntPtr.Zero, IntPtr.Zero);
         for (int i = 0; i < 40 && Open(dir).Count > 0; i++) Thread.Sleep(200);
         if (Open(dir).Count > 0) throw new Exception(Say.It("ما قدرنا نغلق Rustemio. أغلقه بنفسك وحاول مرة ثانية", "Rustemio would not close. Close it yourself and try again"));
+        // One without a window that is still there after a while hangs, and nobody can close it: it is ended, or its files stay locked.
+        for (int i = 0; dir != null && i < 25 && Left(dir).Count > 0; i++) Thread.Sleep(200);
+        if (dir != null) foreach (var p in Left(dir)) try { p.Kill(); p.WaitForExit(3000); } catch { }
+    }
+    /// Processes started from this folder: the app and its streaming engine, never one of the same name from elsewhere.
+    static List<Process> Left(string dir) {
+        var v = new List<Process>(); var d = dir.TrimEnd('\\');
+        foreach (var n in new[] { "rustemio", "stremio-runtime" }) foreach (var p in Process.GetProcessesByName(n))
+            try { var at = Path.GetDirectoryName(p.MainModule.FileName); if (at.Equals(d, StringComparison.OrdinalIgnoreCase) || at.Equals(Path.Combine(d, "engine"), StringComparison.OrdinalIgnoreCase)) v.Add(p); } catch { }
+        return v;
     }
 
     // ---- files
@@ -112,7 +122,8 @@ static class Work {
 
     public static void Install(string dir, bool desktop, string data, bool closeAll, Action<double> progress) {
         dir = Path.GetFullPath(dir).TrimEnd('\\');
-        CloseAll(closeAll ? null : dir);
+        if (closeAll) CloseAll(null);
+        CloseAll(dir);
         Directory.CreateDirectory(dir);
         var all = new[] { "app", "ico" }.Concat(Engine).ToArray();
         long total = all.Sum(n => { using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream(n)) return s.Length; }), so = 0;
@@ -269,7 +280,7 @@ static class Program {
             Show(options, false); Show(note, false); Show(lang, false); Show(progress, !remove); show(0);
             string error = null;
             try { await Task.Run(() => { if (remove) Work.Uninstall(dir, wipe); else Work.Install(dir, link, data, !auto, show); }); }
-            catch (UnauthorizedAccessException) { error = Say.It("ما عندنا صلاحية نكتب في هذا المجلد. اختر مكانًا ثانيًا", "This folder cannot be written to. Choose another one"); }
+            catch (UnauthorizedAccessException) { error = File.Exists(Path.Combine(dir, "rustemio.exe")) ? Say.It("ملفات Rustemio مستخدمة الآن. أغلق البرنامج أو أعد تشغيل الجهاز، وحاول مرة ثانية", "Rustemio's files are in use. Close it or restart the computer, then try again") : Say.It("ما عندنا صلاحية نكتب في هذا المجلد. اختر مكانًا ثانيًا", "This folder cannot be written to. Choose another one"); }
             catch (Exception x) { error = x.Message; }
             busy = false; go.IsEnabled = true; go.Opacity = 1; Show(progress, false);
             if (error != null) { Show(options, true); Show(lang, true); refresh(); note.Text = error; Show(note, true); return; }

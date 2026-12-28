@@ -74,6 +74,52 @@ pub fn about(s: &Stream) -> About {
     a.file = if file.is_empty() { line.unwrap_or("").into() } else { file.into() };
     a
 }
+/// How far a file is squeezed below what its picture needs: 0 not at all, 1 half of it, 2 a quarter. Unknown sizes count as fine.
+pub fn squeezed(s: &Stream, minutes: f32) -> f32 {
+    let a = about(s);
+    let Some(gb) = a.size.filter(|_| minutes > 1.) else { return 0. };
+    // The newer ways of packing get by with less.
+    let gain = if a.tags.contains(&"AV1") { 2. } else if a.tags.contains(&"HEVC") { 1.7 } else { 1. };
+    let need = match lines_of(s) { 2160 => 16., 1440 => 9., 1080 => 6., 720 => 3., _ => return 0. };
+    (need / (gb * 8192. / (minutes * 60.) * gain)).log2().max(0.)
+}
+/// Whether the wanted sound is in a source, as far as its text tells: 1 yes, 0 unknown, -1 most likely another one.
+/// Releases that say nothing carry the sound the title was made with.
+pub fn tongue(s: &Stream, want: &str, origin: &str) -> i8 {
+    if want.is_empty() { return 0 }
+    let all = format!("{}\n{}\n{}", s.name.as_deref().unwrap_or(""), s.description.as_deref().unwrap_or(""), s.behavior_hints.filename.as_deref().unwrap_or(""));
+    let flags = langs_in(&all);
+    let (mut said, mut two, mut dub) = (vec![], false, false);
+    for line in all.lines() {
+        let w = words(line);
+        let w: Vec<&str> = w.split_whitespace().collect();
+        // "The Italian Job": what stands before the year, the episode or the quality is the title.
+        let year = |t: &str| t.len() == 4 && (t.starts_with("19") || t.starts_with("20")) && t.bytes().all(|b| b.is_ascii_digit());
+        let ep = |t: &str| t.starts_with('s') && t[1..].starts_with(|c: char| c.is_ascii_digit());
+        let from = w.iter().position(|t| year(t) || ep(t) || ["2160p", "1080p", "720p", "480p", "4k"].contains(t)).unwrap_or(w.len());
+        let sub = |i: usize| w.get(i).is_some_and(|t| t.starts_with("sub") || t.ends_with("sub") || t.ends_with("subs"));
+        for (i, t) in w.iter().enumerate() {
+            match *t {
+                "dual" => two = true,
+                "multi" if !sub(i + 1) => two = true,
+                "dubbed" | "dub" => dub = true,
+                _ => {}
+            }
+            if i < from || sub(i + 1) || (1..4).any(|n| i >= n && sub(i - n)) { continue }
+            said.push(match *t {
+                "english" | "eng" => "eng", "arabic" | "ara" => "ara", "japanese" | "jpn" | "jap" => "jpn", "korean" | "kor" => "kor", "french" | "truefrench" | "vff" => "fre", "italian" | "ita" => "ita", "spanish" | "castellano" | "esp" => "spa", "latino" => "spl",
+                "german" | "ger" => "ger", "hindi" | "hin" => "hin", "turkish" | "tur" => "tur", "russian" | "rus" => "rus", "dublado" => "pob", "tamil" => "tam", "telugu" => "tel", "polish" => "pol", "chinese" | "mandarin" => "chi", _ => continue,
+            });
+        }
+    }
+    if all.contains("مدبلج") { said.push("ara"); }
+    if said.contains(&want) || flags.contains(&want) { return 1 }
+    if want == origin {
+        if two { 1 } else if !said.is_empty() || dub && want != "eng" { -1 }
+        // A lone English flag beside a Japanese title often means its subtitles.
+        else if flags.is_empty() { 1 } else if flags == ["eng"] { 0 } else { -1 }
+    } else if want == "eng" && (two || dub && said.is_empty() && flags.is_empty()) { 1 } else { 0 }
+}
 pub fn size_text(gb: f32) -> String { if gb >= 100. { format!("{gb:.0} GB") } else if gb >= 1. { format!("{gb:.1} GB") } else { format!("{:.0} MB", gb * 1024.) } }
 
 pub const ROW: f32 = 108.;
@@ -141,6 +187,28 @@ impl App {
 mod tests {
     use super::*;
     fn s(name: &str, desc: &str) -> Stream { serde_json::from_value(serde_json::json!({ "infoHash": "ec13e3962229a9418eb50d395380ac0e2b7aac5b", "name": name, "description": desc })).unwrap() }
+    #[test]
+    fn knows_squeezed_files() {
+        let of = |d: &str, min| squeezed(&s("Torrentio\n1080p", d), min);
+        assert!(of("Show S01E01 1080p HEVC x265\n👤 285 💾 208 MB", 24.) > 1.);
+        assert!(of("Show S01E01 1080p HEVC x265\n👤 88 💾 860 MB", 24.) == 0.);
+        assert!(of("Show S01E01 1080p AV1\n👤 199 💾 415 MB", 24.) < 0.6);
+        assert!(of("Show S01E01 1080p", 24.) == 0. && of("Show 1080p\n💾 200 MB", 0.) == 0.);
+    }
+    #[test]
+    fn hears_the_language() {
+        let of = |d: &str, want, origin| tongue(&s("Torrentio\n1080p", d), want, origin);
+        assert_eq!(of("[SubsPlease] Black Clover - 02 (1080p)", "jpn", "jpn"), 1);
+        assert_eq!(of("Black Clover S01E02 1080p Dual Audio x264", "jpn", "jpn"), 1);
+        assert_eq!(of("Black Clover S01E02 1080p English Dubbed", "jpn", "jpn"), -1);
+        assert_eq!(of("Black Clover S01E02 1080p English Dubbed", "eng", "jpn"), 1);
+        assert_eq!(of("Black Clover S01E02 1080p Eng Sub", "jpn", "jpn"), 1);
+        assert_eq!(of("The Italian Job 2003 1080p BluRay", "eng", "eng"), 1);
+        assert_eq!(of("The Matrix 1999 1080p iTA\n🇮🇹", "eng", "eng"), -1);
+        assert_eq!(of("The Matrix 1999 1080p ita eng sub ita\n🇬🇧 / 🇮🇹", "eng", "eng"), 1);
+        assert_eq!((of("The Matrix 1999 1080p Arabic", "ara", "eng"), of("The Matrix 1999 1080p", "ara", "eng"), of("x", "", "")), (1, 0, 0));
+        assert_eq!(of("The Matrix 1999 1080p Arabic Sub", "ara", "eng"), 0);
+    }
     #[test]
     fn reads_sources() {
         let a = about(&s("Torrentio\n4k DV | HDR10+", "The Matrix (1999) 2160p H265 BluRay Rip 10 bit DV HDR10+ ita eng AC3 5.1 sub ita eng Licdom\n👤 42 💾 4 GB ⚙️ TorrentGalaxy\n🇬🇧 / 🇮🇹"));

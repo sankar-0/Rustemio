@@ -17,31 +17,8 @@ const put = (old, now) => {
   s = s.replace(old, () => now);
 };
 if (!s.includes(MARK)) {
-  put('for (var min, r = reservations[index], minSpeed = 1 / 0, i = 0; i < r.length; i++) {',
-    'for (var min, r = reservations[index], minSpeed = 1 / 0, maxDue = 0, i = 0; i < r.length; i++) {');
-  put('otherSpeed >= SPEED_THRESHOLD || 2 * otherSpeed > speed || otherSpeed > minSpeed || (min = other, ',
-    `(critical[index] ? ${MARK} (function() {
-                                var due = other.requests.length / (otherSpeed || 1);
-                                return due <= 2 * (wire.requests.length + 1) / speed || due <= maxDue || (maxDue = due, !1);
-                            })() : otherSpeed >= SPEED_THRESHOLD || 2 * otherSpeed > speed || otherSpeed > minSpeed) || (min = other, `);
-  put('if (!min) return !1;\n                    for (i = 0; i < r.length; i++) r[i] === min && (r[i] = null);',
-    `if (!min) return !1;
-                    if (critical[index]) {
-                        // Remembered for every piece: with one only, two pieces could be passed back and forth without end.
-                        // Taken back for good, so the blocks are free and the slow one is not kept busy with them.
-                        (min._gave || (min._gave = {}))[index] = Date.now() + 2e3;
-                        min.requests.filter((function(q) {
-                            return Math.floor((q.piece * verificationLen + q.offset) / torrent.pieceLength) === index;
-                        })).forEach((function(q) {
-                            min.cancel(q.piece, q.offset, q.length);
-                        }));
-                        return !0;
-                    }
-                    for (i = 0; i < r.length; i++) r[i] === min && (r[i] = null);`);
-  put('if (!pieces[index]) return !1;\n                var p = pieces[index], reservation = p.reserve();',
-    'if (!pieces[index] || critical[index] && wire._gave && Date.now() < wire._gave[index]) return !1;\n                var p = pieces[index], reservation = p.reserve();');
   put('var maxRequests = getRequestsNumber();',
-    'var maxRequests = getRequestsNumber(), pace = wire.downloadSpeed(); pace < 1e5 && wire.downloaded && Date.now() - (wire._since || (wire._since = Date.now())) > 2500 && (maxRequests = Math.min(maxRequests, 4 + Math.ceil(pace / piece.BLOCK_SIZE)));');
+    MARK + ' var maxRequests = getRequestsNumber(), pace = wire.downloadSpeed(); pace < 1e5 && wire.downloaded && Date.now() - (wire._since || (wire._since = Date.now())) > 2500 && (maxRequests = Math.min(maxRequests, 4 + Math.ceil(pace / piece.BLOCK_SIZE)));');
 }
 const DEPTH = '/* rustemio: by speed */';
 if (!s.includes(DEPTH)) {
@@ -103,5 +80,74 @@ if (!s.includes(SPARSE)) {
                         }
                     }));
                 },`);
+}
+// Whoever asked for the first megabyte of a film had all of it fetched from then on. With several sources tried at once that
+// filled the line with things nobody had asked for, and the first picture had to share with them: the better a film was
+// shared, the longer it took. Only what is read is fetched now; the player reads on to the end by itself.
+const ASKED = '/* rustemio: only what is read */';
+if (!s.includes(ASKED)) {
+  put('e.buffer || e.select(startPiece * ratio, (endPiece + 1) * ratio, !1);', ASKED);
+  // The last piece of a torrent that fills it exactly was taken for an empty one, and reading never ended.
+  put('(len = Math.min(len, (lastFile.length + lastFile.offset) % pieceLength));', '(len = (lastFile.length + lastFile.offset) % pieceLength || len);');
+}
+// Connecting to the people who share a film takes longer than fetching its beginning, so it is done ahead, without asking for
+// any of the film: they are told of our interest at the greeting, and most let us in by the time it is needed. A new one is
+// asked for six blocks from where the reading starts; it was one, from the far end. A torrent greeted with a few connections
+// may have all of them once it is wanted.
+const GREET = '/* rustemio: greet */';
+if (!s.includes(GREET)) {
+  put('engine.bitfield && wire.bitfield(engine.bitfield);', GREET + ' engine.bitfield && wire.bitfield(engine.bitfield), engine._asked || wire.interested();');
+  put('engine.amInterested ? wire.interested() : wire.uninterested();', 'engine.amInterested || !engine._asked ? wire.interested() : wire.uninterested();');
+  put('var sel;\n            return engine.selection.push(sel = {', 'var sel;\n            return engine._asked = !0, engine.selection.push(sel = {');
+  put('if (!wire.requests.length) for (var i = engine.selection.length - 1; i >= 0; i--) for (var next = engine.selection[i], j = next.selectTo || next.to; j >= next.from + next.offset; j--) if',
+    'if (wire.requests.length < 6) for (var i = 0; i < engine.selection.length; i++) for (var next = engine.selection[i], j = next.from + next.offset; j <= (next.selectTo || next.to); j++) if');
+  put('if (e.swarm.resume(), e.options = options, isNew && options.peerSearch) {', `if (!isNew && options.connections > e.swarm.size) {
+                e.swarm.size = options.connections;
+                for (var more = 0; more < 60; more++) e.swarm._drain();
+            }
+            if (e.swarm.resume(), e.options = options, isNew && options.peerSearch) {`);
+}
+// Fonts and covers lie inside many MKV files, before the film, up to 50 MB of them, and players read all of it before they show
+// anything. Asked for with "lite", they are passed off as empty space of the same length, which is jumped over.
+const LITE = '/* rustemio: lite */';
+if (!s.includes(LITE)) {
+  put('void pump(handle.createReadStream(Object.assign(range, opts)), res)) : (res.setHeader("Content-Length", handle.length),',
+    'void (u.query.lite && range.start < 8388608 ? pump(handle.createReadStream(Object.assign(range, opts)), lite(range.start), res) : pump(handle.createReadStream(Object.assign(range, opts)), res))) : (res.setHeader("Content-Length", handle.length),');
+  put('    function parseFileMustInclude(list) {', `    ${LITE}
+    function lite(at) {
+        var held = Buffer.alloc(0), done = !1, FILES = Buffer.from([ 25, 65, 164, 105 ]);
+        // The 16 bytes at the end wait for what follows: the mark may be cut in two.
+        function look(b, end) {
+            for (var i = -1; (i = b.indexOf(FILES, i + 1)) >= 0; ) {
+                if (i + 12 > b.length && !end) break;
+                var before = b.slice(Math.max(0, i - 7), i).toString("hex");
+                // A line of the list of contents: "4DBB size 53AB 84 id".
+                if (/4dbb[89ab].53ab84$/.test(before)) b[i - 6] = 236, b[i - 5] = 64, b[i - 4] = b[i - 4] & 127;
+                else if (/4dbb40..53ab84$/.test(before)) b[i - 7] = 236, b[i - 6] = 32, b[i - 5] = 0; else if (i + 12 <= b.length && b[i + 4]) {
+                    var n = Math.clz32(b[i + 4]) - 23, size = b[i + 4] & 255 >> n;
+                    for (var k = 1; k < n; k++) size = 256 * size + b[i + 4 + k];
+                    if (size < 65536 || size > 268435456) continue;
+                    // One byte of name instead of four: the length takes the others, up to eight, and what is left over counts as contents.
+                    var w = Math.min(8, n + 3), all = size + n + 3 - w;
+                    b[i] = 236;
+                    for (var k = w; k > 0; k--) b[i + k] = all % 256, all = Math.floor(all / 256);
+                    b[i + 1] |= 1 << 8 - w, done = !0;
+                    return b;
+                }
+            }
+            return b;
+        }
+        return new (__webpack_require__(3).Transform)({
+            transform: function(d, _, cb) {
+                if (done) return cb(null, d);
+                var b = look(Buffer.concat([ held, d ])), keep = done || at + b.length > 8388608 ? 0 : Math.min(16, b.length);
+                keep || (done = !0), held = b.slice(b.length - keep), at += b.length - keep, cb(null, b.slice(0, b.length - keep));
+            },
+            flush: function(cb) {
+                cb(null, held.length && !done ? look(held, !0) : held);
+            }
+        });
+    }
+    function parseFileMustInclude(list) {`);
 }
 if (from !== to || fs.readFileSync(to, 'utf8') !== s) fs.writeFileSync(to, s);

@@ -1315,7 +1315,7 @@ dependencies = [
 
 [[package]]
 name = "rustemio"
-version = "0.7.1"
+version = "0.7.2"
 dependencies = [
  "chrono",
  "flate2",
@@ -1328,6 +1328,7 @@ dependencies = [
  "sha2",
  "stremio-core",
  "tokio",
+ "tokio-native-tls",
  "url",
  "windows",
  "windows-numerics",

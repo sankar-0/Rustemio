@@ -112,12 +112,14 @@ impl App {
         let row = |key: &str, title: &str, cards| Row { key: key.into(), title: title.into(), cards, ..Default::default() };
         let mut v = vec![row("cont", "أكمل المشاهدة", self.cont.clone()), row("services", "المنصات", Default::default())];
         v.extend(self.rows.iter().take(2).cloned());
+        v.push(row("anime", "أنمي", self.anime[0].clone()));
+        v.push(row("animef", "أفلام أنمي", self.anime[1].clone()));
         v.push(row("sets", "سلاسل الأفلام", self.sets.clone()));
         v.extend(self.ar_rows.iter().cloned());
         v.extend(self.rows.iter().skip(2).cloned());
         arrange(v, row_id, &self.cfg.rows)
     }
-    pub fn row_on(&self, id: &str) -> bool { match id { "services" => self.cfg.services, "sets" => self.cfg.sets, i => !self.cfg.rows_off.iter().any(|x| x == i) } }
+    pub fn row_on(&self, id: &str) -> bool { match id { "services" => self.cfg.services, "sets" => self.cfg.sets, "anime" | "animef" if !self.cfg.anime => false, i => !self.cfg.rows_off.iter().any(|x| x == i) } }
     /// Entries of the main menu; the settings and the home page are always there.
     pub fn nav_items(&self, all: bool) -> Vec<(Page, &'static str, &'static str)> {
         let v = vec![(Page::Home, icons::HOME, "الرئيسية"), (Page::Discover, icons::COMPASS, "استكشف"), (Page::Library, icons::LIBRARY, "مكتبتي"), (Page::Calendar, icons::CALENDAR, "التقويم"), (Page::Addons, icons::PUZZLE, "الإضافات"), (Page::Settings, icons::GEAR, "الإعدادات")];
@@ -213,7 +215,9 @@ impl App {
                 let id = id.clone();
                 self.hit(e, move |a| {
                     a.mark();
-                    match (nav, &*id) { (true, i) => flip(&mut a.cfg.nav_off, i), (_, "services") => a.cfg.services = !a.cfg.services, (_, "sets") => a.cfg.sets = !a.cfg.sets, (_, i) => flip(&mut a.cfg.rows_off, i) }
+                    match (nav, &*id) { (true, i) => flip(&mut a.cfg.nav_off, i), (_, "services") => a.cfg.services = !a.cfg.services, (_, "sets") => a.cfg.sets = !a.cfg.sets,
+                        // Both are off by the one switch in the settings: only the touched one comes back.
+                        (_, i @ ("anime" | "animef")) if !a.cfg.anime => { a.cfg.anime = true; a.cfg.rows_off.retain(|x| x != i); let o = if i == "anime" { "animef" } else { "anime" }; if !a.cfg.rows_off.iter().any(|x| x == o) { a.cfg.rows_off.push(o.into()); } } (_, i) => flip(&mut a.cfg.rows_off, i) }
                     a.save_cfg();
                 });
             }
@@ -350,6 +354,7 @@ impl App {
                 let back = if l.glow { 3 } else { l.back };
                 self.s_pick(x, &mut y, w, "خلفية الصفحات", back, vec![("سادة", 0), ("ضوء", 3), ("تدرج", 1), ("ضوئين", 2)], |a, v| (a.cfg.look.glow, a.cfg.look.back) = (v == 3, if v == 3 { 0 } else { v }));
                 self.s_pick(x, &mut y, w, "الزجاج السائل", c.glass, vec![("شفاف", 1), ("ضبابي", 2), ("إيقاف", 0)], |a, v| a.cfg.glass = v);
+                self.s_flag(x, &mut y, w, "إطار حول الزجاج", l.rim, |a, v| a.cfg.look.rim = v);
                 let more = self.studio_more;
                 self.button(r(x, y, w, 40.), if more { icons::CLOSE } else { icons::PLUS }, if more { "إخفاء التفاصيل" } else { "تحكم أدق بالألوان" }, false, |a| a.studio_more = !a.studio_more);
                 y += 52.;

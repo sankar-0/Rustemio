@@ -78,6 +78,14 @@ pub async fn get_text(url: &str) -> Body {
     r.text().await.map(Into::into).map_err(|e| e.without_url().to_string())
 }
 
+/// Direct links stop working after a while, and an empty list may be filled any minute; torrents stay what they are.
+fn keeps(t: &str) -> bool { t.contains("\"infoHash\"") && !t.contains("\"url\"") }
+/// Answers nobody has renewed for a month make room.
+pub fn trim() {
+    std::thread::spawn(|| for f in fs::read_dir(DATA.join("http")).into_iter().flatten().flatten() {
+        if age(&f.path()).is_some_and(|a| a > Duration::from_secs(30 * 86400)) { let _ = fs::remove_file(f.path()); }
+    });
+}
 /// Shared by every GET: concurrent callers join one request, catalogs and metas survive restarts.
 pub async fn cached_get(url: String) -> Body {
     // Sign-in codes: a kept answer would give the same code again, and "not yet" long after it was approved.
@@ -96,22 +104,25 @@ pub async fn cached_get(url: String) -> Body {
         slot.1.clone()
     };
     cell.get_or_init(|| async {
-        let on_disk = (url.contains("/catalog/") || url.contains("/meta/")) && !url.contains("search=");
+        // Lists of torrents are kept for some hours too, so that a title opens without waiting for the add-ons.
+        let stream = url.contains("/stream/");
+        let on_disk = (stream || url.contains("/catalog/") || url.contains("/meta/")) && !url.contains("search=");
         if !on_disk {
             return get_text(&url).await;
         }
         let path = DATA.join("http").join(hash(&url));
-        if let Ok(text) = fs::read_to_string(&path) {
-            if age(&path).is_none_or(|a| a > DISK_FRESH) {
+        let old = age(&path);
+        if !(stream && old.is_none_or(|a| a > 2 * DISK_FRESH)) && let Ok(text) = fs::read_to_string(&path) {
+            if old.is_none_or(|a| a > if stream { DISK_FRESH / 6 } else { DISK_FRESH }) {
                 let (url, path) = (url.clone(), path.clone());
                 RT.spawn(async move {
-                    if let Ok(t) = get_text(&url).await { let _ = fs::write(path, t.as_bytes()); }
+                    if let Ok(t) = get_text(&url).await && (!stream || keeps(&t)) { let _ = fs::write(path, t.as_bytes()); }
                 });
             }
             return Ok(text.into());
         }
         let t = get_text(&url).await?;
-        if serde_json::from_str::<serde::de::IgnoredAny>(&t).is_ok() {
+        if serde_json::from_str::<serde::de::IgnoredAny>(&t).is_ok() && (!stream || keeps(&t)) {
             let _ = fs::write(path, t.as_bytes());
         }
         Ok(t)

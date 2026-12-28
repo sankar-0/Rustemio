@@ -1,5 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-mod about; mod ai; mod app; mod ar; mod design; mod env; mod extra; mod fit; mod gfx; mod glass; mod icons; mod img; mod index; mod lang; mod links; mod logos; mod model; mod mpv; mod pages; mod player; mod race; mod reader; mod search; mod server; mod skip; mod studio; mod subs; mod update; mod views;
+mod about; mod ai; mod app; mod ar; mod design; mod env; mod extra; mod fit; mod gfx; mod glass; mod icons; mod img; mod index; mod lang; mod links; mod logos; mod model; mod mpv; mod pages; mod party; mod player; mod race; mod reader; mod relay; mod search; mod server; mod skip; mod studio; mod subs; mod update; mod views;
 
 use app::*;
 use std::{cell::RefCell, sync::atomic::Ordering, time::{Duration, Instant}};
@@ -124,7 +124,7 @@ fn pump() -> bool {
                 In::Back => a.back(),
                 In::Link(s) => a.open_link(&s),
                 In::Leave => { a.mouse = (-1., -1.); a.dirty = true }
-                In::Minimized => if a.core.read().ctx.profile.settings.pause_on_minimize && let Some(m) = &a.mpv { m.set("pause", "yes") },
+                In::Minimized => if a.core.read().ctx.profile.settings.pause_on_minimize && !a.party_on() && let Some(m) = &a.mpv { m.set("pause", "yes") },
             }
         }
         if std::mem::take(&mut a.want_full) && a.fullscreen.is_none() { toggle_fullscreen(a); }
@@ -183,6 +183,8 @@ extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 SetCursor(if hide { None } else { LoadCursorW(None, if hand { IDC_HAND } else { IDC_ARROW }).ok() });
                 return LRESULT(1);
             }
+            // Not destroyed here: the player's own window lies in it, and both would wait for each other without end.
+            WM_CLOSE => { let _ = ShowWindow(h, SW_HIDE); PostQuitMessage(0); return LRESULT(0) }
             WM_DESTROY => { PostQuitMessage(0); return LRESULT(0) }
             _ => return DefWindowProcW(h, m, w, l),
         }
@@ -261,16 +263,23 @@ fn main() -> Result<()> {
                 let _ = TranslateMessage(&msg);
                 DispatchMessageW(&msg);
             }
-            APP.with(|a| if let Some(a) = a.borrow_mut().as_mut() { a.shift = GetKeyState(VK_SHIFT.0 as i32) < 0; a.active = GetForegroundWindow() == hwnd; });
+            APP.with(|a| if let Some(a) = a.borrow_mut().as_mut() { a.shift = GetKeyState(VK_SHIFT.0 as i32) < 0; a.active = GetForegroundWindow() == hwnd || std::env::var_os("RUSTEMIO_TEST").is_some(); });
             let t = Instant::now();
             busy = pump();
             // Present(1) paces us; this guards the case where it does not (occluded window).
             if busy && t.elapsed() < Duration::from_millis(3) { std::thread::sleep(Duration::from_millis(5)); }
         }
     }
-    APP.with(|a| if let Some(mut a) = a.borrow_mut().take() { a.close_player(); a.server.stop(); a.save_cfg(); });
+    // The player may wait for the window that has just gone, for ever. Without this the app stayed on unseen, and kept
+    // its files from being replaced by an update.
+    std::thread::spawn(|| { std::thread::sleep(Duration::from_secs(4)); eprintln!("ended the hard way"); end() });
+    APP.with(|a| if let Some(mut a) = a.borrow_mut().take() { a.save_cfg(); a.party_leave(); a.server.stop(); a.close_player(); a.save_cfg(); });
     env::flush();
-    // Skip waiting on network tasks.
+    end()
+}
+/// Without waiting for network tasks, or for libraries that would tidy up first.
+fn end() -> ! {
+    unsafe { let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), 0); }
     std::process::exit(0)
 }
 extern "system" fn DefWindowProcW_(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT { unsafe { DefWindowProcW(h, m, w, l) } }

@@ -27,9 +27,9 @@ pub const LINE: C = C(0xffffff, 0.1);
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Hash)]
 pub enum Page { Home, Discover, Library, Calendar, Addons, Settings, Search, Details, List }
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Field { Search, AddonUrl, TmdbKey, AiKey, Cue, Email, Pass }
+pub enum Field { Search, AddonUrl, TmdbKey, AiKey, Cue, Email, Pass, PartyName, PartyCode, PartyChat }
 #[derive(Clone, PartialEq)]
-pub enum Modal { None, Login, Addon, Ask(String, Rc<Descriptor>),
+pub enum Modal { None, Login, Addon, Party, Ask(String, Rc<Descriptor>),
     /// Add-ons used before signing in that the account does not have.
     Keep(Rc<Vec<Descriptor>>),
 }
@@ -128,6 +128,13 @@ pub struct Cfg {
     /// Quality last picked by hand from the list; that is what gets prepared next time.
     pub picked: u32,
     pub lucky: bool,
+    /// Sources that carry the wanted sound go first.
+    pub src_lang: bool,
+    pub anime: bool,
+    /// Sources of the posters near the pointer are connected ahead.
+    pub greet: bool,
+    /// Files squeezed too far are left for last; and the steps between close colours are smoothed.
+    pub no_thin: bool, pub smooth: bool,
     /// Panels of glass that bend what is behind them: 0 off, 1 clear, 2 frosted.
     pub glass: u8,
     /// An add-on's subtitle is moved onto the times of the one inside the film.
@@ -143,9 +150,11 @@ pub struct Cfg {
     pub mine: Vec<crate::studio::Style>,
     /// Button for the interface editor on the home page.
     pub pen: bool,
+    /// Watching together; what the others write shown over the film; the name they see and the number that tells members apart.
+    pub party: bool, pub party_pop: bool, pub party_same: bool, pub party_name: String, pub party_id: u64,
 }
 impl Default for Cfg {
-    fn default() -> Self { Cfg { quality: 1080, torrent: 1, arabic: false, tmdb_key: String::new(), scale: 100, volume: 100., auto_fallback: true, torrents: false, theme: "midnight".into(), preload: 2, pick: 400, buffer: 80, cache_gb: 2, poster: 100, look: Default::default(), motion: true, start: 0, sub: Default::default(), skip: 0, jump: false, lang: "en".into(), open: 0, on_top: false, accent: 0, titles: true, speed: 1., auto_full: false, fit: 0, fine: false, hide: 3, wheel_vol: true, vol_max: 150, even: false, no_sdh: false, ask_sub: false, sub_order: vec![], sub_from: String::new(), ask_src: false, same_src: true, src_first: false, card_play: false, services: true, sets: true, set_row: true, cast: true, similar: true, offers: true, country: "SA".into(), up_note: true, beta: false, up_seen: String::new(), ai_sub: 1, links: true, sub_font: String::new(), ai_key: String::new(), quick: true, src_tidy: true, swap: true, by_speed: true, picked: 0, lucky: true, glass: 1, auto_sync: true, sub_shift: 0., paint: [0.; 3], rows: vec![], rows_off: vec![], rows_alt: vec![], nav: vec![], nav_off: vec![], mine: vec![], pen: true } }
+    fn default() -> Self { Cfg { quality: 1080, torrent: 1, arabic: false, tmdb_key: String::new(), scale: 100, volume: 100., auto_fallback: true, torrents: false, theme: "midnight".into(), preload: 2, pick: 400, buffer: 80, cache_gb: 2, poster: 100, look: Default::default(), motion: true, start: 0, sub: Default::default(), skip: 0, jump: false, lang: "en".into(), open: 0, on_top: false, accent: 0, titles: true, speed: 1., auto_full: false, fit: 0, fine: false, hide: 3, wheel_vol: true, vol_max: 150, even: false, no_sdh: false, ask_sub: false, sub_order: vec![], sub_from: String::new(), ask_src: false, same_src: true, src_first: false, card_play: false, services: true, sets: true, set_row: true, cast: true, similar: true, offers: true, country: "SA".into(), up_note: true, beta: false, up_seen: String::new(), ai_sub: 1, links: true, sub_font: String::new(), ai_key: String::new(), quick: true, src_tidy: true, swap: true, by_speed: true, picked: 0, lucky: true, src_lang: true, anime: true, greet: true, no_thin: true, smooth: true, glass: 1, auto_sync: true, sub_shift: 0., paint: [0.; 3], rows: vec![], rows_off: vec![], rows_alt: vec![], nav: vec![], nav_off: vec![], mine: vec![], pen: true, party: true, party_pop: true, party_same: true, party_name: String::new(), party_id: 0 } }
 }
 
 #[derive(Default, Debug)]
@@ -161,7 +170,11 @@ pub struct Ep {
     pub date: Option<chrono::DateTime<chrono::Utc>>, pub watched: bool, pub progress: f32,
 }
 #[derive(Clone)]
-pub struct Src { pub stream: Stream, pub req: Option<ResourceRequest>, pub addon: String, pub title: String, pub desc: String, pub score: f32, pub playable: bool, pub res: u32 }
+pub struct Src { pub stream: Stream, pub req: Option<ResourceRequest>, pub addon: String, pub title: String, pub desc: String, pub score: f32, pub playable: bool, pub res: u32,
+    /// The wanted sound: 1 in it, 0 unknown, -1 most likely not.
+    pub tongue: i8,
+    /// Squeezed so far that it shows.
+    pub thin: bool }
 #[derive(Default)]
 pub struct Det {
     pub ty: String, pub id: String, pub name: String, pub bg: Option<String>, pub logo: Option<String>, pub desc: String, pub year: String,
@@ -176,6 +189,9 @@ type Slider = (R, Rc<dyn Fn(&mut App, f32, bool)>);
 pub type Job = Box<dyn FnOnce(&mut App) + Send>;
 
 pub struct App {
+    pub party: Option<crate::party::Room>, pub party_asked: bool,
+    /// The letter of a key that opened a field does not go into it.
+    pub eat: bool,
     pub g: Gfx, pub img: Images, pub core: CoreHandle, core_rx: mpsc::Receiver<CoreMsg>, pub server: Server,
     pub hwnd: HWND, pub video: HWND, pub cfg: Cfg,
     pub page: Page, pub stack: Vec<(Page, Option<(String, String)>)>, pub modal: Modal, pub pl: Option<Pl>, pub mpv: Option<crate::mpv::Mpv>, pub mpv_idle: Instant, pub warmed: String, pub race: Option<crate::race::Race>, pub cues: HashMap<String, Option<Rc<Vec<crate::subs::Cue>>>>, pub cue_q: String, pub cue_jump: bool, pub style_len: f32, pub pre: Option<crate::player::Pre>, pub intent: Option<(String, Instant)>, pub resting: Option<(String, String, String, Instant)>, pub srcs_at: Option<(String, Instant)>, pub set_len: f32, pub cache_mb: Option<u64>,
@@ -191,7 +207,7 @@ pub struct App {
     still: (f32, f32), still_at: Instant,
     pub tx: mpsc::Sender<Job>, jobs: mpsc::Receiver<Job>,
     pub link_poll: Option<Instant>, pub fullscreen: Option<windows::Win32::UI::WindowsAndMessaging::WINDOWPLACEMENT>, pub active: bool, pub addons_tab: u8, pub quit: bool, pub set_tab: u8, pub want_full: bool, pub full_ours: bool, pub sure: bool, pub last_hash: Option<String>, play_at: Option<(String, String, String, u64)>,
-    pub extra: crate::pages::Extra, pub lists: HashMap<String, crate::pages::Listing>, pub list: String, pub sets: Rc<Vec<Rc<Card>>>, pub sets_asked: bool, pub det_len: f32, pub src_q: u32, pub src_menu: bool, pub src_rest: Option<(String, Instant)>, pub sub_drag: Option<(String, f32)>, pub sub_top: f32, pub origin: (String, &'static str), pub played: HashMap<String, crate::pages::Last>,
+    pub extra: crate::pages::Extra, pub lists: HashMap<String, crate::pages::Listing>, pub list: String, pub sets: Rc<Vec<Rc<Card>>>, pub sets_asked: bool, pub moved: Instant, pub greets: Vec<crate::race::Greet>, pub greet_at: Instant, pub on_screen: Vec<(String, String, f32, f32)>, ahead: Vec<(String, String, Option<String>)>, ahead_of: std::collections::HashSet<String>, ahead_at: Instant, pub anime: [Rc<Vec<Rc<Card>>>; 2], pub anime_at: Option<Instant>, pub det_len: f32, pub src_q: u32, pub src_menu: bool, pub src_rest: Option<(String, Instant)>, pub sub_drag: Option<(String, f32)>, pub sub_top: f32, pub origin: (String, &'static str), pub played: HashMap<String, crate::pages::Last>,
 }
 
 pub fn key(s: &str, i: usize) -> u64 {
@@ -283,6 +299,15 @@ pub fn lines_of(s: &Stream) -> u32 {
     let n = of(s.name.as_deref().unwrap_or(""));
     if n > 0 { n } else { of(&format!("{} {}", s.behavior_hints.filename.as_deref().unwrap_or(""), s.description.as_deref().unwrap_or(""))) }
 }
+/// Minutes in "24 min", "1h 45min", "2 h".
+pub fn minutes_of(s: &str) -> Option<f32> {
+    let (mut all, mut n) = (0., String::new());
+    for c in s.to_lowercase().chars() {
+        if c.is_ascii_digit() { n.push(c) } else if !n.is_empty() && c.is_alphabetic() { all += n.parse::<f32>().ok()? * if c == 'h' { 60. } else { 1. }; n.clear(); }
+    }
+    if let Ok(x) = n.parse::<f32>() { all += x; }
+    (all > 1.).then_some(all)
+}
 /// Higher = tried earlier: the wanted quality first, then what is expected to start sooner.
 pub fn score(s: &Stream, quality: u32) -> (f32, bool) {
     let text = format!("{} {} {}", s.name.as_deref().unwrap_or(""), s.description.as_deref().unwrap_or(""), s.behavior_hints.filename.as_deref().unwrap_or("")).to_lowercase();
@@ -296,7 +321,7 @@ pub fn score(s: &Stream, quality: u32) -> (f32, bool) {
     let has = |k: &[&str]| k.iter().any(|k| text.contains(k));
     let res = match lines_of(s) { 0 => 700, n => n };
     // Enough to pass any number of seeds, but not a source that nobody shares.
-    let fit = if res == quality { 300. } else if res > quality { 100. } else { 240. * res as f32 / quality as f32 };
+    let fit = if res == quality { 300. } else if res > quality { 30. } else { 240. * res as f32 / quality as f32 };
     let gb = num_after(&text, &["💾"]).map(|n| if text.contains(" mb") && !text.contains(" gb") { n / 1024. } else { n }).unwrap_or(0.);
     let mut v = base + fit - gb.min(30.) * 1.5;
     if has(&["hdcam", "camrip", " cam ", "telesync", "hdts", ".ts.", "cam-rip"]) { v -= 200.; }
@@ -308,7 +333,10 @@ pub fn score(s: &Stream, quality: u32) -> (f32, bool) {
 }
 
 impl App {
-    pub fn new(hwnd: HWND, video: HWND, g: Gfx, cfg: Cfg) -> App {
+    pub fn new(hwnd: HWND, video: HWND, g: Gfx, mut cfg: Cfg) -> App {
+        // An order made before these rows existed: they would end up at the very bottom.
+        if !cfg.rows.is_empty() && !cfg.rows.iter().any(|r| r == "anime") { let i = cfg.rows.len().min(4); cfg.rows.splice(i..i, ["anime".into(), "animef".into()]); }
+        crate::env::trim();
         let (core, core_rx) = start();
         let (tx, jobs) = mpsc::channel();
         *ar::TMDB_KEY.lock().unwrap() = cfg.tmdb_key.clone();
@@ -319,11 +347,11 @@ impl App {
             mouse: (-1., -1.), press: None, wheel: 0., shift: false, focus: None, sel_all: false,
             texts: HashMap::from([(Field::TmdbKey, cfg.tmdb_key.clone()), (Field::AiKey, cfg.ai_key.clone())]), hits: vec![], sliders: vec![], drag: None, clip: vec![],
             anims: HashMap::new(), scrolls: HashMap::new(), dt: 0.016, last: now, t0: now, animating: false, dirty: true, in_modal: false,
-            hover_card: None, card_seen: false,
+            party: None, party_asked: false, eat: false, hover_card: None, card_seen: false,
             rows: vec![], ar_rows: vec![], cont: Default::default(), search_rows: vec![], found: vec![], story: vec![], story_on: 0, story_first: false, looking: false, art_at: None, query: String::new(), search_at: None,
             disc: Default::default(), lib: Default::default(), det: Det::default(), season: 1, show_src: false,
             hero: 0, hero_at: now, addons_seen: vec![], toast: None, up: Default::default(), login: Login::default(), warm_home: false, sorted: None, no_cursor: false, studio: false, studio_tab: 0, studio_more: false, studio_len: 0., undo: vec![], in_studio: false, mood: [0.; 3], mood_k: 0., mood_want: None, seen_page: (Page::Home, String::new()), page_at: now, over: vec![], over_sent: String::new(), film_glass: None, revived: None, src_over: None, swaps: None, warms: vec![], still: (-1., -1.), still_at: now, tx, jobs, link_poll: None, fullscreen: None, active: true, addons_tab: 0, quit: false, set_tab: 7, want_full: false, full_ours: false, sure: false, last_hash: None, cfg,
-            extra: Default::default(), lists: HashMap::new(), list: String::new(), sets: Default::default(), sets_asked: false, det_len: 780., src_q: 0, src_menu: false, src_rest: None, sub_drag: None, sub_top: 0., origin: Default::default(), played: load("sources").ok().flatten().unwrap_or_default(),
+            extra: Default::default(), lists: HashMap::new(), list: String::new(), sets: Default::default(), sets_asked: false, moved: now, greets: vec![], greet_at: now, on_screen: vec![], ahead: vec![], ahead_of: Default::default(), ahead_at: now, anime: Default::default(), anime_at: None, det_len: 780., src_q: 0, src_menu: false, src_rest: None, sub_drag: None, sub_top: 0., origin: Default::default(), played: load("sources").ok().flatten().unwrap_or_default(),
             play_at: std::env::var("RUSTEMIO_PLAY").ok().and_then(|s| { let v: Vec<&str> = s.split(' ').collect(); Some((v.first()?.to_string(), v.get(1)?.to_string(), v.get(2)?.to_string(), v.get(3)?.parse().ok()?)) }),
         };
         a.load_board();
@@ -458,6 +486,8 @@ impl App {
         })));
         self.rebuild(&[CoreField::MetaDetails]);
     }
+    /// Something that decides the order of the sources has changed.
+    pub fn again_details(&mut self) { self.sorted = None; self.rebuild(&[CoreField::MetaDetails]); }
     /// Warm the shared HTTP cache for a title the user is about to open.
     pub fn prefetch(&self, ty: &str, id: &str, video: Option<&str>) {
         if ty == "collection" { return }
@@ -684,6 +714,9 @@ impl App {
             if n.ty == "movie" && n.eps.len() <= 1 { n.eps.clear(); n.seasons.clear(); }
         }
         let mut srcs = vec![];
+        let made = self.made_in();
+        let minutes = meta.and_then(|m| m.0.preview.runtime.as_deref().and_then(crate::app::minutes_of)).unwrap_or(if self.det.ty == "movie" { 110. } else { 30. });
+        let want = if self.cfg.src_lang { m.ctx.profile.settings.audio_language.clone().unwrap_or_else(|| made.into()) } else { String::new() };
         for r in d.meta_streams.iter().chain(&d.streams) {
             n.addons_asked += 1;
             match &r.content {
@@ -691,8 +724,14 @@ impl App {
                     let addon = m.ctx.profile.addons.iter().find(|a| a.transport_url == r.request.base).map(|a| a.manifest.name.clone()).unwrap_or_default();
                     for s in list {
                         let (sc, playable) = score(s, self.cfg.quality);
+                        // Another language is the last resort; one that was asked for by name goes first. How many share it decides the rest,
+                        // or a source nobody has would win for saying the right word.
+                        let tongue = crate::about::tongue(s, &want, made);
+                        let sc = if !playable { sc } else if tongue < 0 { sc - 250. } else if want != made { sc + 150. * tongue as f32 } else { sc };
                         let title = s.name.clone().filter(|n| !n.trim().is_empty()).unwrap_or_else(|| addon.clone()).replace('\n', " ");
-                        srcs.push(Src { stream: s.clone(), req: Some(r.request.clone()), addon: addon.clone(), title, desc: s.description.clone().unwrap_or_default(), score: sc, playable, res: lines_of(s) });
+                        let less = if self.cfg.no_thin { crate::about::squeezed(s, minutes) } else { 0. };
+                        let (sc, thin) = (sc - 45. * less.min(3.), less > 0.85);
+                        srcs.push(Src { stream: s.clone(), req: Some(r.request.clone()), addon: addon.clone(), title, desc: s.description.clone().unwrap_or_default(), score: sc, playable, res: lines_of(s), tongue, thin });
                     }
                 }
                 Some(Loadable::Err(_)) => {}
@@ -704,7 +743,7 @@ impl App {
             // Unless the quality asked for is on offer and that one falls short of it.
             let q = self.cfg.quality;
             let have = srcs.iter().any(|s| s.playable && s.res == q);
-            for s in &mut srcs { if s.stream.is_source_match(last) && (s.res >= q || !have) { s.score += 1000.; } }
+            for s in &mut srcs { if !s.thin && s.stream.is_source_match(last) && (s.res == q || !have) { s.score += 1000.; } }
         }
         srcs.sort_by(|a, b| b.score.total_cmp(&a.score));
         n.srcs = Rc::new(srcs);
@@ -743,14 +782,19 @@ impl App {
         // For measuring: RUSTEMIO_PLAY="series tt1 tt1:1:1 4000" plays that, 4 s after the start.
         if let Some(p) = self.play_at.clone() && self.t0.elapsed().as_millis() as u64 > p.3 { self.play_at = None; if p.0 == "url" { self.texts.insert(Field::Search, p.1.clone()); return self.submit_search() } let v = Some(p.2).filter(|v| !v.is_empty()); self.open(&p.0, &p.1, v, true); }
         self.load_sets();
+        self.load_anime();
         self.find_origin();
         self.tick_server();
         self.race_tick();
+        crate::player::set_lite(!self.core.read().ctx.profile.settings.ass_subtitles_styling);
         self.tick_player();
+        self.party_tick();
         self.tick_rescue();
         self.tick_preload();
         self.tick_update();
         self.tick_warm();
+        self.tick_ahead();
+        self.greet_tick();
         if self.toast.as_ref().is_some_and(|t| t.1.elapsed().as_secs() > 4) { self.toast = None; self.dirty = true; }
         if self.page == Page::Home && self.pl.is_none() && self.active && self.cfg.look.turn > 0 && self.hero_at.elapsed().as_secs() >= self.cfg.look.turn as u64 { self.hero += 1; self.hero_at = Instant::now(); self.dirty = true; }
         // Hand memory back once nothing has played for a while.
@@ -762,8 +806,37 @@ impl App {
             self.hover_card = Some((id.clone(), at, true));
             if let Some((ty, id)) = id.split_once('\n') { self.prefetch(ty, id, None); }
         }
-        // Resting on it a little longer: its best source starts to come in as well.
-        if let Some((id, at, true)) = self.hover_card.clone() && at.elapsed().as_millis() > 400 && let Some((ty, id)) = id.split_once('\n') { self.warm_title(ty, id); }
+    }
+    /// The best answer to a search is most likely the one that was looked for.
+    pub fn likely(&self) -> Option<(String, String, Option<String>)> {
+        // The film on show is one click away. Only while somebody is at the mouse: it changes every few seconds.
+        if self.page == Page::Home && self.cfg.look.hero < 3 && self.cfg.preload == 2 && self.quick() && !self.studio && self.t0.elapsed().as_millis() > 1500 {
+            let pick = self.hero_pick();
+            let ok = |c: &&Rc<Card>| matches!(c.ty.as_str(), "movie" | "series") && !c.id.starts_with("tmdb:");
+            let now = pick.get(self.hero % pick.len().max(1)).filter(ok).filter(|_| self.active && self.moved.elapsed().as_secs() < 3 && self.hero_at.elapsed().as_millis() > 300);
+            return now.or_else(|| pick.iter().filter(ok).find(|c| c.id == self.det.id && self.pre.is_some())).map(|c| (c.ty.clone(), c.id.clone(), None));
+        }
+        if self.page != Page::Search || self.cfg.preload < 2 || !self.quick() || self.search_at.is_some() { return None }
+        self.found.first().filter(|c| matches!(c.ty.as_str(), "movie" | "series") && !c.id.starts_with("tmdb:")).map(|c| (c.ty.clone(), c.id.clone(), None))
+    }
+    /// The card the pointer has stayed on for a moment.
+    pub fn hovered(&self) -> Option<(String, String, Option<String>)> {
+        let (id, ..) = self.hover_card.as_ref().filter(|h| h.1.elapsed().as_millis() > 90)?;
+        let (ty, id) = id.split_once('\n')?;
+        (self.quick() && matches!(ty, "movie" | "series") && !id.starts_with("tmdb:")).then(|| (ty.into(), id.into(), None))
+    }
+    /// An episode on the screen has its sources looked up as well.
+    pub fn ep_seen(&mut self, id: &str) { if self.det.id.starts_with("tt") && self.ahead_of.len() < 400 && self.ahead_of.insert(id.into()) { self.ahead.push((self.det.ty.clone(), self.det.id.clone(), Some(id.into()))); } }
+    /// Looks up the sources of the posters on the screen, one after the other. Lists only: nothing of a film is fetched.
+    /// Later that is one question less, for a series two, between the click and the picture.
+    fn tick_ahead(&mut self) {
+        if self.ahead.is_empty() || self.pl.is_some() || self.cfg.preload < 2 || !self.quick() || !self.active || self.ahead_at.elapsed().as_millis() < 160 || self.t0.elapsed().as_millis() < 1500 { return }
+        self.ahead_at = Instant::now();
+        // The first row before the others, and what was scrolled past long ago not at all.
+        if self.ahead.len() > 40 { let n = self.ahead.len() - 40; self.ahead.drain(..n); }
+        let (ty, id, video) = self.ahead.remove(0);
+        let video = if video.is_some() { video } else if ty == "movie" { None } else { Some(self.core.read().ctx.library.items.get(&id).and_then(|l| l.state.video_id.clone()).unwrap_or_else(|| format!("{id}:1:1"))) };
+        self.prefetch(&ty, &id, video.as_deref());
     }
     /// The titles most likely to be opened next have their sources looked up right after the start.
     fn tick_warm(&mut self) {
@@ -839,6 +912,7 @@ impl App {
         self.hits.clear();
         self.sliders.clear();
         self.card_seen = false;
+        self.on_screen.clear();
         self.in_modal = self.modal != Modal::None;
         if self.page != Page::Home || self.pl.is_some() { self.studio = false; }
         self.follow_mood();
@@ -923,7 +997,7 @@ impl App {
         let h = self.hov(a);
         let k = self.anim(key("btn", (a.x * 7. + a.y * 1313.) as usize), h as u8 as f32);
         let (bg, fg) = if primary { (ACC.a(1. - 0.14 * k), ONA) } else { (C(0xffffff, 0.09 + 0.1 * k), HI) };
-        if !primary && self.lit() && self.g.refract(a, a.h / 2., if self.cfg.glass == 1 { 1.5 } else { 7. }) { self.g.fill(a, a.h / 2., C(0x101012, 0.25)); self.g.fill(a, a.h / 2., bg); self.g.rim(a, a.h / 2., 0.8 + 0.2 * k); } else { self.g.fill(a, a.h / 2., bg); }
+        if !primary && self.lit() && self.g.refract(a, a.h / 2., if self.cfg.glass == 1 { 1.5 } else { 7. }) { self.g.fill(a, a.h / 2., C(0x101012, 0.25)); self.g.fill(a, a.h / 2., bg); if self.cfg.look.rim { self.g.rim(a, a.h / 2., 0.8 + 0.2 * k); } } else { self.g.fill(a, a.h / 2., bg); }
         if label.is_empty() { self.g.icon(icon, a.x + a.w / 2., a.y + a.h / 2., a.h * 0.44, fg, primary); }
         else if icon.is_empty() { self.g.text(label, a, t(a.h * 0.36, W::Bold, fg).center().mid()); }
         else {
@@ -1086,6 +1160,9 @@ impl App {
             self.g.fill(r(a.right() - 40., a.y + 8., 32., 24.), 12., ACC);
             self.g.text(&format!("+{}", c.badge), r(a.right() - 40., a.y + 8., 32., 24.), t(13., W::Bold, ONA).center().mid());
         }
+        // On the screen: it may be opened any moment.
+        if c.id.starts_with("tt") && matches!(c.ty.as_str(), "movie" | "series") && !self.on_screen.iter().any(|x| x.1 == c.id) { self.on_screen.push((c.ty.clone(), c.id.clone(), a.x + a.w / 2., a.y + a.h / 2.)); }
+        if c.id.starts_with("tt") && matches!(c.ty.as_str(), "movie" | "series") && self.ahead_of.len() < 400 && self.ahead_of.insert(c.id.clone()) { self.ahead.push((c.ty.clone(), c.id.clone(), None)); }
         self.g.unzoom();
         let a = low;
         if self.cfg.titles || hov { self.g.text(&name, r(a.x, a.bottom() + 9., a.w, 26.), t(15., W::Bold, if hov { HI } else { C(0xd6d6da, 1.) }).center()); }
@@ -1114,6 +1191,7 @@ impl App {
         let far = (p.0 - self.still.0).abs() + (p.1 - self.still.1).abs();
         if far < 0.5 && self.mouse == p { return }
         let hand = far >= 8.;
+        if hand { self.moved = Instant::now(); }
         if hand || self.still_at.elapsed().as_millis() > 600 { self.still = p; }
         self.still_at = Instant::now();
         if !hand && self.cursor_hidden() { return }
@@ -1132,6 +1210,7 @@ impl App {
     }
     pub fn over_hit(&self) -> bool { self.hits.iter().rev().find(|h| h.0.has(self.mouse)).is_some_and(|h| h.0.w < self.g.w * 0.8 || h.0.h < 100.) || self.sliders.iter().any(|s| s.0.has(self.mouse)) }
     pub fn char(&mut self, c: char) {
+        if std::mem::take(&mut self.eat) { return }
         let Some(f) = self.focus else { return };
         if c.is_control() { return }
         let s = self.texts.entry(f).or_default();
@@ -1141,6 +1220,7 @@ impl App {
     }
     fn edited(&mut self, f: Field) { if f == Field::Search { self.search_at = Some(Instant::now()); } self.dirty = true; }
     pub fn key(&mut self, vk: VIRTUAL_KEY, ctrl: bool) {
+        self.eat = false;
         self.dirty = true;
         if let Some(f) = self.focus {
             match vk {
@@ -1159,6 +1239,9 @@ impl App {
                     Field::Cue => self.focus = None,
                     Field::Email => self.focus = Some(Field::Pass),
                     Field::Pass => self.sign_in(),
+                    Field::PartyName => self.focus = None,
+                    Field::PartyCode => self.party_enter(),
+                    Field::PartyChat => self.party_say(),
                 },
                 VK_TAB if f == Field::Email => self.focus = Some(Field::Pass),
                 VK_TAB if f == Field::Pass => self.focus = Some(Field::Email),

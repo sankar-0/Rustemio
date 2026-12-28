@@ -43,13 +43,15 @@ pub struct Look {
     pub edge: bool, pub stars: bool,
     /// Seconds until the big picture changes; 0 leaves it.
     pub turn: u8,
+    /// The light line around panels of glass.
+    pub rim: bool,
 }
 impl Look {
     /// This layout with the finer choices of `o`, which have nothing to do with where things sit.
-    pub fn with(self, o: &Look) -> Look { Look { back: o.back, plain: o.plain, head: o.head, edge: o.edge, stars: o.stars, turn: o.turn, ..self } }
+    pub fn with(self, o: &Look) -> Look { Look { back: o.back, plain: o.plain, head: o.head, edge: o.edge, stars: o.stars, turn: o.turn, rim: o.rim, ..self } }
 }
 impl Default for Look { fn default() -> Self { DESIGNS[0].1 } }
-const fn look(nav: u8, hero: u8, wide: bool, corners: u8, strip: bool) -> Look { Look { nav, hero, wide, corners, strip, mid: false, rank: false, air: 0, glow: false, float: false, ambient: 1, hover: 1, thumbs: true, settle: true, round: 0., space: 0., tall: 1., back: 0, plain: false, head: 0, edge: false, stars: false, turn: 9 } }
+const fn look(nav: u8, hero: u8, wide: bool, corners: u8, strip: bool) -> Look { Look { nav, hero, wide, corners, strip, mid: false, rank: false, air: 0, glow: false, float: false, ambient: 1, hover: 1, thumbs: true, settle: true, round: 0., space: 0., tall: 1., back: 0, plain: false, head: 0, edge: false, stars: false, turn: 9, rim: true } }
 pub const DESIGNS: [(&str, Look); 12] = [
     ("كلاسيكي", look(0, 0, false, 2, false)),
     ("سينما", look(2, 1, true, 1, true)),
@@ -127,6 +129,7 @@ impl App {
         let (w, h) = (self.g.w, self.g.h);
         let items = self.nav_items(false);
         let n6 = items.len() as f32;
+        let party = self.cfg.party;
         let pen = self.page == Page::Home && self.cfg.pen && (self.cfg.look.nav != 2 || self.stack.is_empty());
         let over = matches!(self.page, Page::Home | Page::Details);
         let mut search = r((w - self.nav() - 460.) / 2., 18., 460., 44.);
@@ -146,9 +149,9 @@ impl App {
                     self.hit(a, move |a| a.go(p));
                     x -= tw + 24.;
                 }
-                let left = if self.stack.is_empty() && !pen { 130. } else { 184. };
+                let left = (if self.stack.is_empty() && !pen { 130. } else { 184. }) + if party { 52. } else { 0. };
                 search = r(left, 18., (x - left - 14.).clamp(120., 380.), 44.);
-                if !self.stack.is_empty() { self.button(r(126., 18., 44., 44.), icons::BACK, "", false, |a| a.back()); }
+                if !self.stack.is_empty() { self.button(r(if party { 178. } else { 126. }, 18., 44., 44.), icons::BACK, "", false, |a| a.back()); }
             }
             3 => {
                 let step = 78.;
@@ -198,6 +201,11 @@ impl App {
         self.button(r(20., 18., 44., 44.), icons::FULL, "", false, crate::toggle_fullscreen);
         self.button(r(72., 18., 44., 44.), icons::USER, "", user, |a| a.account());
         if pen { self.button(r(124., 18., 44., 44.), icons::PEN, "", self.studio, |a| if a.studio { a.studio = false } else { a.open_studio() }); }
+        if party {
+            let a = r(if pen { 176. } else { 124. }, 18., 44., 44.);
+            self.button(a, icons::PARTY, "", self.party.is_some(), |a| a.party_open_ui());
+            if let Some(n) = self.party.as_ref().map(|p| p.count()).filter(|n| *n > 1) { let q = r(a.right() - 14., a.y - 4., 20., 20.); self.g.fill(q, 10., HI); self.g.text(&n.to_string(), q, t(12., W::Black, BG).center().mid()); }
+        }
         if self.cfg.look.nav != 2 && !self.stack.is_empty() { self.button(r(w - self.nav() - 62., 18., 44., 44.), icons::BACK, "", false, |a| a.back()); }
     }
 
@@ -289,6 +297,7 @@ impl App {
             let a = r(w - 40. - cw - i as f32 * (cw + 16.) + off, area.y + 6., cw, ch);
             if a.right() < 0. || a.x > w { continue }
             let hv = self.hov(r(a.x, a.y, a.w, a.h + 50.));
+            if !soon_at(e.date) { self.ep_seen(&e.id); }
             if hv && !soon_at(e.date) { self.intend(&e.id); }
             let n = names.get(&e.id);
             let name = n.map(|n| n.name.clone()).filter(|n| !n.is_empty()).unwrap_or(e.name.clone());

@@ -11,7 +11,7 @@ use windows::Win32::UI::Input::KeyboardAndMouse::*;
 #[derive(PartialEq, Clone, Debug)]
 pub enum Phase { Find, Server, Url, Open, Playing, Failed(String) }
 #[derive(PartialEq, Clone, Copy)]
-pub enum Menu { None, Subs, Audio, Speed, Sources }
+pub enum Menu { None, Party, Subs, Audio, Speed, Sources }
 #[derive(Clone, Default, Debug)]
 pub struct Track { pub id: i64, pub kind: String, pub lang: String, pub title: String, pub on: bool, pub ext: Option<String>, pub codec: String, pub forced: bool,
     /// Its number in the file.
@@ -23,9 +23,11 @@ struct Sub { lang: String, code: String, label: String, source: String, on: bool
 pub struct Pl {
     pub phase: Phase, pub visible: bool, pub title: String, pub sub: String, pub bg: Option<String>, pub logo: Option<String>,
     pub want: Option<String>, any: bool, cur: Option<Src>, queue: VecDeque<Src>, tried: Vec<Stream>, manual: bool,
-    pub since: Instant, begun: Instant,
-    pub time: f64, dur: f64, pub cache: f64, pub paused: bool, buffering: bool, muted: bool, pub tracks: Vec<Track>, speed: f64, scale: u8, pub sub_delay: f64,
-    pub menu: Menu, moved: Instant, sent: Instant, pub sub_done: bool, sub_lang: Option<String>, next_closed: bool, resume: f64, height: String, pub seek_to: Option<f64>,
+    /// Picked from the list by the user: nothing takes its place, however slow it is.
+    pub chosen: bool,
+    pub since: Instant, pub begun: Instant,
+    pub time: f64, dur: f64, pub cache: f64, pub paused: bool, buffering: bool, muted: bool, pub tracks: Vec<Track>, pub speed: f64, scale: u8, pub sub_delay: f64,
+    pub menu: Menu, moved: Instant, sent: Instant, pub sub_done: bool, sub_lang: Option<String>, next_closed: bool, pub resume: f64, height: String, pub seek_to: Option<f64>,
     /// Subtitle line on screen, lines seen so far, and the moment the user marked as "heard".
     pub cue: String, pub seen: Vec<Cue>, pub mark: Option<f64>, pub sub_tab: u8, pub native: bool,
     segs: Segs, chapters: Segs, zone: u8, lead: f64, skipped: u8, ahead: bool, jumped: bool,
@@ -67,6 +69,11 @@ impl Pl {
     pub fn current(&self) -> Option<String> { self.cur.as_ref().and_then(|c| crate::race::hash_of(&c.stream)) }
     pub fn source(&self) -> Option<&Src> { self.cur.as_ref() }
     pub fn by_hand(&self) -> bool { self.manual }
+    pub fn length(&self) -> f64 { self.dur }
+    /// Where it goes on from once it opens.
+    pub fn start_at(&mut self, t: f64) { self.at = t.max(0.01); }
+    /// No picture to go on with; a short wait does not count.
+    pub fn stalled(&self, held: bool) -> bool { (self.buffering && self.stall.elapsed().as_millis() > 500) || (!held && self.seek_to.is_some() && self.jumped_at.elapsed().as_millis() > 120) }
     pub fn length_known(&self) -> bool { self.dur > 0. }
     /// Milliseconds the user has been waiting for a picture.
     pub fn waiting(&self) -> Option<u128> {
@@ -119,7 +126,7 @@ pub fn flag(l: &str) -> Option<String> {
 /// "#RRGGBBAA" as stremio-core stores it, to mpv's "#AARRGGBB".
 fn argb(c: &str) -> String { if c.len() == 9 && c.is_ascii() { format!("#{}{}", &c[7..], &c[1..7]) } else { c.to_string() } }
 pub fn same_lang(a: &str, b: &str) -> bool { !a.is_empty() && !b.is_empty() && lang_ar(a) == lang_ar(b) }
-fn clock(s: f64) -> String {
+pub fn clock(s: f64) -> String {
     let s = s.max(0.) as u64;
     if s >= 3600 { format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60) } else { format!("{}:{:02}", s / 60, s % 60) }
 }
@@ -140,13 +147,17 @@ pub fn add_trackers(s: &mut Stream) {
     }
 }
 
+pub fn set_lite(on: bool) { LITE.store(on, std::sync::atomic::Ordering::Relaxed) }
+static LITE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 fn load(m: &Mpv, url: &str, start: f64, sound: &str) {
     // Nothing of the last file's choices is carried over, and no subtitle shows before one is chosen.
     m.set("aid", "auto");
     m.set("sid", "no");
     m.set("alang", sound);
     m.set("start", &if start > 0. { format!("{start:.1}") } else { "none".into() });
-    m.cmd(&["loadfile", url]);
+    // Fonts and covers inside the file would all be read before the first picture. Only styled subtitles need them.
+    let lite = LITE.load(std::sync::atomic::Ordering::Relaxed) && url.starts_with("http://127.0.0.1");
+    m.cmd(&["loadfile", &if lite { format!("{url}{}lite=1", if url.contains('?') { "&" } else { "?" }) } else { url.to_string() }]);
 }
 
 pub fn is_picture(codec: &str) -> bool { ["pgs", "dvd", "dvb", "xsub"].iter().any(|c| codec.contains(c)) }
@@ -201,7 +212,7 @@ mod tests {
 impl App {
     fn new_pl(&self, title: String) -> Pl {
         let now = Instant::now();
-        Pl { phase: Phase::Find, visible: false, title, sub: String::new(), bg: None, logo: None, want: None, any: false, cur: None, queue: VecDeque::new(), tried: vec![], manual: false,
+        Pl { phase: Phase::Find, visible: false, title, sub: String::new(), bg: None, logo: None, want: None, any: false, cur: None, queue: VecDeque::new(), tried: vec![], chosen: false, manual: false,
             since: now, begun: now, time: 0., dur: 0., cache: 0., paused: false, buffering: false, muted: false, tracks: vec![], speed: self.pl.as_ref().map_or(self.cfg.speed, |p| p.speed), scale: self.pl.as_ref().map_or(self.cfg.fit, |p| p.scale), sub_delay: 0.,
             menu: Menu::None, moved: now, sent: now, sub_done: false, sub_lang: None, next_closed: false, resume: 0., height: String::new(), seek_to: None,
             was_ready: false, stall: now, stalls: 0, jumped_at: now, cue: String::new(), seen: vec![], mark: None, sub_tab: 0, native: false, segs: Segs::default(), chapters: Segs::default(), zone: 0, lead: 0., skipped: 0, ahead: false, jumped: false, early: false, own: None, ai: None, reader: None, fit: Default::default(), raw: String::new(), clicked: now, sub_warm: false, asking: false, panel: false, seasons: false, flow: None, flow_at: now, noted: false, placed: (-1., -1.), heard: false, at: 0., peers: 0, again: 0, again_at: None }
@@ -209,11 +220,12 @@ impl App {
     /// Sound languages to look for, the wanted one first: the setting, or else the title's own.
     fn sound(&self) -> String {
         let l = self.core.read().ctx.profile.settings.audio_language.clone();
-        match l.as_deref().unwrap_or(if self.origin.0 == self.det.id { self.origin.1 } else { "" }) {
+        match l.as_deref().unwrap_or(self.made_in()) {
             "" => String::new(), "ara" => "ara,ar".into(), "eng" => "eng,en".into(), "jpn" => "jpn,ja".into(), "kor" => "kor,ko".into(), "tur" => "tur,tr".into(), "spa" => "spa,es".into(), "fre" => "fre,fra,fr".into(),
             "ger" => "ger,deu,de".into(), "ita" => "ita,it".into(), "chi" => "chi,zho,zh".into(), "hin" => "hin,hi".into(), "por" => "por,pt".into(), "rus" => "rus,ru".into(), o => o.into(),
         }
     }
+    pub fn made_in(&self) -> &'static str { if self.origin.0 == self.det.id { self.origin.1 } else if ["kitsu:", "mal:", "anilist:", "anidb:"].iter().any(|k| self.det.id.starts_with(k)) { "jpn" } else { "" } }
     /// The language a title was made in, by its country.
     pub fn find_origin(&mut self) {
         if !self.det.ready || self.origin.0 == self.det.id || !self.det.id.starts_with("tt") { return }
@@ -222,7 +234,7 @@ impl App {
         self.spawn(async move {
             let v: serde_json::Value = crate::env::cached_get(format!("https://v3-cinemeta.strem.io/meta/{ty}/{id}.json")).await.ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_default();
             let l = tongue_of(v["meta"]["country"].as_str().unwrap_or(""));
-            Box::new(move |a: &mut App| if a.origin.0 == id { a.origin.1 = l; }) as Job
+            Box::new(move |a: &mut App| if a.origin.0 == id { a.origin.1 = l; if !l.is_empty() { a.again_details(); } }) as Job
         });
     }
     /// Leaves a dub that the release put first, when the wanted sound is there too.
@@ -236,6 +248,8 @@ impl App {
         p.heard = true;
         if let Some(id) = sound_track(&all, on, want) && let Some(m) = &self.mpv { m.set("aid", &id.to_string()); }
     }
+    /// The user wants another source: whatever was wrong with the last one, it does not come back by itself.
+    pub fn switch_src(&mut self, s: Src) { self.change_src(s); if let Some(p) = &mut self.pl { p.chosen = true; } }
     /// Another source for what is playing, from the same second.
     pub fn change_src(&mut self, s: Src) {
         let Some(p) = &self.pl else { return };
@@ -278,6 +292,7 @@ impl App {
             ("sub-ass-override", if s.ass_subtitles_styling { "no" } else { "scale" }.into()),
         ];
         let mut o = o;
+        if self.cfg.smooth && !self.cfg.fine { o.extend([("deband", "yes".to_string()), ("deband-iterations", "1".into()), ("deband-threshold", "40".into()), ("deband-grain", "10".into())]); }
         if self.cfg.even { o.push(("af", "lavfi=[dynaudnorm=f=250:g=15:p=0.9:m=8]".into())); }
         if !matches!(s.subtitles_background_color.get(7..), Some("00")) { o.push(("sub-border-style", "background-box".into())); }
         if let Ok(f) = std::env::var("RUSTEMIO_MPV_LOG") { o.push(("log-file", f)); }
@@ -298,6 +313,8 @@ impl App {
         let video = video.or_else(|| (self.det.ty == "movie").then(|| self.det.id.clone()));
         let mut p = self.new_pl(self.det.name.clone());
         eprintln!("play {video:?}, prepared {:?}, showing {:?}", self.pre.as_ref().map(|x| (&x.video, x.dead, x.url.is_some())), self.det.video);
+        // What was being prepared of another title must not share the line any longer.
+        if self.race.as_ref().is_some_and(|r| video.as_ref().is_some_and(|v| *v != r.video)) { self.race_end(None); self.stop_pre(); }
         p.want = video;
         p.any = true;
         p.manual = self.keeps();
@@ -308,10 +325,11 @@ impl App {
     }
     pub fn play_src(&mut self, s: Src) {
         if s.res > 0 && self.cfg.picked != s.res { self.cfg.picked = s.res; self.save_cfg(); }
-        let v = self.det.video.clone(); self.play_from(s, v, 0.)
+        let v = self.det.video.clone(); self.play_from(s, v, 0.);
+        if let Some(p) = &mut self.pl { p.chosen = true; }
     }
     /// Plays one source, from second `at` or from where the title was left.
-    fn play_from(&mut self, mut s: Src, video: Option<String>, at: f64) {
+    pub fn play_from(&mut self, mut s: Src, video: Option<String>, at: f64) {
         if self.race.as_ref().is_some_and(|r| Some(&r.video) == video.as_ref()) { self.race_park(Some(&s.stream), Some(s.res)); } else { self.race_end(Some(&s.stream)); }
         let start = if at > 5. { at - 3. } else if at > 0. { 0. } else { video.as_deref().map_or(0., |v| self.resume_secs(v)) };
         let mut p = self.new_pl(self.det.name.clone());
@@ -334,7 +352,7 @@ impl App {
         self.race_end(None);
         self.pl = Some(self.new_pl(title.clone()));
         self.warm_mpv();
-        self.begin(Src { stream, req: None, addon: String::new(), title, desc: String::new(), score: 0., playable: true, res: 0 });
+        self.begin(Src { stream, req: None, addon: String::new(), title, desc: String::new(), score: 0., playable: true, res: 0, tongue: 0, thin: false });
         if let Some(p) = &mut self.pl { p.manual = true; }
     }
     /// Sources of `video`, best first, once waiting longer is not worth it.
@@ -346,22 +364,24 @@ impl App {
         let mut q: VecDeque<Src> = self.lineup().into();
         let mut first = q.front()?.score;
         // The torrent that just played holds the other episodes too, and its peers are still connected.
-        if let Some(h) = &self.last_hash && let Some(s) = self.det.srcs.iter().find(|s| s.playable && crate::race::hash_of(&s.stream).as_ref() == Some(h) && self.fits(s)) {
+        if let Some(h) = &self.last_hash && let Some(s) = self.det.srcs.iter().find(|s| s.playable && crate::race::hash_of(&s.stream).as_ref() == Some(h) && self.fits(s) && s.tongue >= 0 && !s.thin) {
             let s = Src { score: 1100., ..s.clone() };
             q.retain(|x| x.stream.source != s.stream.source);
             q.push_front(s);
             first = 1000.;
         }
-        if let Some((3, s)) = same.filter(|s| self.fits(&s.1)) {
+        if let Some((3, s)) = same.filter(|s| self.fits(&s.1) && (!s.1.thin || self.played.get(&self.det.id).is_some_and(|l| l.video == video))) {
             let s = Src { score: 1200., ..s };
             q.retain(|x| x.stream.source != s.stream.source);
             q.push_front(s);
             first = 1000.;
         }
         if self.srcs_at.as_ref().is_none_or(|s| s.0 != video) { self.srcs_at = Some((video.into(), Instant::now())); }
+        // Torrents are tried from the first answer on; what the slower add-ons bring joins them, and the race waits for the better ones.
+        let wait = if self.cfg.torrents && needs_server(&q.front()?.stream) { 0 } else { wait };
         // 4K was asked for and has not turned up yet: slower add-ons get a little longer.
-        let wait = if self.cfg.quality >= 2160 && !self.det.srcs.iter().any(|s| s.playable && s.res >= 2160) { wait.max(3000) } else { wait };
-        (done || first > 850. || self.srcs_at.as_ref().is_some_and(|s| s.1.elapsed().as_millis() > wait)).then_some(q)
+        let wait = if wait > 0 && self.cfg.quality >= 2160 && !self.det.srcs.iter().any(|s| s.playable && s.res >= 2160) { wait.max(3000) } else { wait };
+        (done || first > 850. || self.srcs_at.as_ref().is_some_and(|s| s.1.elapsed().as_millis() >= wait)).then_some(q)
     }
     /// The pointer rests on something that would play `video`.
     pub fn intend(&mut self, video: &str) { if self.intent.as_ref().is_none_or(|i| i.0 != video) { self.intent = Some((video.into(), Instant::now())); } }
@@ -382,15 +402,18 @@ impl App {
         if self.page == Page::Details { self.resting = None; }
         // A continue-watching card under the pointer counts as well: a click on it plays at once.
         let ask = self.cfg.ask_src;
-        let card = self.resting.clone().filter(|c| !ask && self.page == Page::Home && c.3.elapsed().as_millis() > 180);
+        let card = self.resting.clone().filter(|c| !ask && self.page == Page::Home && c.3.elapsed().as_millis() > 180).map(|c| (c.0, c.1, Some(c.2)));
+        // Any other card the pointer stays on: what its play button would start is prepared before the page opens.
+        let card = if self.page == Page::Details { None } else { self.hovered().filter(|h| card.as_ref().is_none_or(|c| c.1 != h.1)).or(card).or_else(|| self.likely()) };
         if (self.page != Page::Details && card.is_none()) || self.cfg.preload == 0 { self.drop_pre(); self.intent = None; return }
-        if let Some((ty, id, v, _)) = &card && (self.det.id != *id || self.det.video.as_ref() != Some(v)) { self.load_details(ty, id, Some(v.clone())); return }
+        if let Some((ty, id, v)) = &card && (self.det.id != *id || v.is_some() && self.det.video != *v) { self.load_details(ty, id, v.clone()); return }
         if !self.det.ready { return }
-        let hovered = card.map(|c| c.2).or_else(|| self.intent.as_ref().filter(|i| i.1.elapsed().as_millis() > 180).map(|i| i.0.clone()));
+        let on_card = card.is_some();
+        let hovered = card.and_then(|c| c.2).or_else(|| self.intent.as_ref().filter(|i| i.1.elapsed().as_millis() > 100).map(|i| i.0.clone()));
         let main = if self.det.eps.is_empty() { Some(self.det.id.clone()) } else { self.next_ep() };
         // With the list of sources open, the sources in it are what will be clicked.
         let listed = self.det.video.clone().filter(|_| ask && self.show_src);
-        let Some(want) = listed.or(hovered.clone()).or(main.filter(|_| self.cfg.preload == 2)) else { return };
+        let Some(want) = listed.or(hovered.clone()).or(main.filter(|_| on_card || self.cfg.preload == 2)) else { return };
         if self.det.video.as_ref() != Some(&want) {
             if self.show_src { return } // the list on screen belongs to another episode
             let (ty, id) = (self.det.ty.clone(), self.det.id.clone());
@@ -555,10 +578,11 @@ impl App {
         self.in_use(None, false);
         self.pre = None;
         self.focus = None;
+        // First, so that the place in the film is kept even if the player should hang.
+        self.core.send_to(CoreField::Player, Action::Unload);
         if let Some(m) = &self.mpv { m.cmd(&["stop"]); m.set("pause", "no"); }
         self.mpv_idle = Instant::now();
         self.server.last_used = Some(Instant::now());
-        self.core.send_to(CoreField::Player, Action::Unload);
         crate::show_video(self, false);
         self.dirty = true;
     }
@@ -581,7 +605,7 @@ impl App {
         // The addon's own pick for the next episode goes first, but it has to win like any other torrent.
         if let Some((stream, req)) = direct {
             let link = !needs_server(&stream);
-            let s = Src { title: stream.name.clone().unwrap_or_default(), res: crate::app::lines_of(&stream), stream, req: Some(req), addon: String::new(), desc: String::new(), score: 900., playable: true };
+            let s = Src { title: stream.name.clone().unwrap_or_default(), res: crate::app::lines_of(&stream), stream, req: Some(req), addon: String::new(), desc: String::new(), score: 900., playable: true, tongue: 0, thin: false };
             if let Some(v) = self.pl.as_ref().and_then(|p| p.want.clone()) { self.race_for(&v, [s.clone()]); }
             if link { self.begin(s); }
         }
@@ -721,7 +745,9 @@ impl App {
                         let pre = self.pre.take().filter(|x| !x.dead && x.url.as_deref() == Some(&u) && (x.start - start).abs() < 10.);
                         let cold = pre.is_none();
                         if let Some(m) = &self.mpv {
-                            m.set("demuxer-max-bytes", &format!("{}MiB", self.cfg.buffer));
+                            // 80 MB are but seven seconds of a heavy 4K film.
+                            let room = if p.source().is_some_and(|s| s.res >= 2160) { (self.cfg.buffer * 3).min(400).max(self.cfg.buffer) } else { self.cfg.buffer };
+                            m.set("demuxer-max-bytes", &format!("{room}MiB"));
                             if pre.is_none() { load(m, &u, start, &sound); }
                             m.set("pause", "no");
                         }
@@ -914,12 +940,12 @@ impl App {
         self.pick_audio();
         self.own_cue();
         if let Some((s, video)) = first {
-            if self.cfg.ask_sub && self.pl.as_ref().is_some_and(|p| p.at == 0.) { self.ask_subs(); }
+            if self.cfg.ask_sub && self.pl.as_ref().is_some_and(|p| p.at == 0.) && !self.party_on() { self.ask_subs(); }
             self.race_park(s.as_ref(), None);
             self.last_hash = s.as_ref().and_then(crate::race::hash_of);
             if self.cfg.skip < 2 && let Some(v) = video { self.load_segs(&v); }
         }
-        if self.cfg.skip == 1 && self.pl.as_ref().is_some_and(|p| p.zone != zone && matches!(p.zone, 1 | 2) && p.skipped & p.zone == 0) { self.skip_now(); }
+        if self.cfg.skip == 1 && self.party_free() && self.pl.as_ref().is_some_and(|p| p.zone != zone && matches!(p.zone, 1 | 2) && p.skipped & p.zone == 0) { self.skip_now(); }
         // The next episode's sources are fetched while this one is still ending.
         if let Some(p) = &mut self.pl && p.dur > 300. && !p.ahead && p.time > p.segs.outro.filter(|o| *o > p.dur * 0.6).unwrap_or(p.dur - 40.) - 60. {
             p.ahead = true;
@@ -959,7 +985,16 @@ impl App {
     pub fn cursor_hidden(&self) -> bool { self.pl.as_ref().is_some_and(|p| p.phase == Phase::Playing && !p.paused && p.menu == Menu::None && !p.panel && p.moved.elapsed().as_secs_f32() > self.cfg.hide as f32 - 0.2) }
     pub fn seek_exact(&mut self, to: f64) { self.seek_as(to, "absolute+exact") }
     fn seek(&mut self, to: f64) { self.seek_as(to, "absolute+keyframes") }
+    /// To where the others are, without telling them.
+    pub fn seek_quiet(&mut self, to: f64) { let m = self.pl.as_ref().map(|p| p.moved); self.jump(to, "absolute+exact"); if let (Some(p), Some(m)) = (&mut self.pl, m) { p.moved = m; } }
     fn seek_as(&mut self, to: f64, how: &str) {
+        let Some(p) = &mut self.pl else { return };
+        let to = to.clamp(0., (p.dur - 1.).max(0.));
+        if !self.party_do(|c| c.pos = to) { if let Some(p) = &mut self.pl { p.seek_to = None; } return }
+        // Together the exact second counts.
+        self.jump(to, if self.party_on() { "absolute+exact" } else { how })
+    }
+    fn jump(&mut self, to: f64, how: &str) {
         let Some(p) = &mut self.pl else { return };
         let to = to.clamp(0., (p.dur - 1.).max(0.));
         p.seek_to = Some(to);
@@ -976,14 +1011,19 @@ impl App {
         if p.asking { return self.start_now() }
         p.moved = Instant::now();
         let paused = !p.paused;
+        if self.party_pause() { return }
+        self.set_paused(paused);
+    }
+    pub fn set_paused(&mut self, paused: bool) {
+        let Some(p) = &mut self.pl else { return };
         p.paused = paused;
         if let Some(m) = &self.mpv { m.set("pause", if paused { "yes" } else { "no" }); }
         self.core.send_to(CoreField::Player, Action::Player(ActionPlayer::PausedChanged { paused }));
     }
     fn fit(&self, s: u8) { if let Some(m) = &self.mpv { m.set("panscan", if s == 1 { "1" } else { "0" }); m.set("keepaspect", if s == 2 { "no" } else { "yes" }); } }
     fn vol(&mut self, v: f64) { self.cfg.volume = v.clamp(0., self.cfg.vol_max as f64); if let Some(m) = &self.mpv { m.set("volume", &self.cfg.volume.to_string()); m.set("mute", "no"); } self.player_moved(); self.save_cfg(); }
-    fn set_speed(&mut self, v: f64) { let v = v.clamp(0.25, 3.); if let Some(p) = &mut self.pl { p.speed = v; } if let Some(m) = &self.mpv { m.set("speed", &v.to_string()); } }
-    fn menu(&mut self, x: Menu) { if let Some(p) = &mut self.pl { p.menu = if p.menu == x { Menu::None } else { x }; p.moved = Instant::now(); } }
+    fn set_speed(&mut self, v: f64) { let v = v.clamp(0.25, 3.); if !self.party_do(|c| c.speed = v) { return } if let Some(p) = &mut self.pl { p.speed = v; } if let Some(m) = &self.mpv { m.set("speed", &v.to_string()); } }
+    pub fn menu(&mut self, x: Menu) { if let Some(p) = &mut self.pl { p.menu = if p.menu == x { Menu::None } else { x }; p.moved = Instant::now(); } }
     fn mute(&mut self) { if let Some(m) = &self.mpv { m.cmd(&["cycle", "mute"]); } self.player_moved(); }
     pub fn player_key(&mut self, vk: VIRTUAL_KEY) {
         let (long, short) = { let c = self.core.read(); let s = &c.ctx.profile.settings; (s.seek_time_duration as f64 / 1000., s.seek_short_time_duration as f64 / 1000.) };
@@ -993,7 +1033,7 @@ impl App {
             VK_SPACE | VK_K => self.pause(),
             VK_LEFT => self.nudge(-step), VK_RIGHT => self.nudge(step),
             VK_UP => self.vol(self.cfg.volume + 5.), VK_DOWN => self.vol(self.cfg.volume - 5.),
-            VK_M => self.mute(), VK_S => self.menu(Menu::Subs), VK_A => self.menu(Menu::Audio), VK_N => self.play_next(), VK_E => { let on = self.pl.as_ref().is_some_and(|p| !p.panel); self.set_panel(on) } VK_RETURN => self.skip_now(), VK_G | VK_Y => self.mark_heard(), VK_Z => self.shift_sub(-0.1), VK_X => self.shift_sub(0.1),
+            VK_M => self.mute(), VK_C if self.cfg.party => { self.eat = true; self.party_chat() } VK_S => self.menu(Menu::Subs), VK_A => self.menu(Menu::Audio), VK_N => self.play_next(), VK_E => { let on = self.pl.as_ref().is_some_and(|p| !p.panel); self.set_panel(on) } VK_RETURN => self.skip_now(), VK_G | VK_Y => self.mark_heard(), VK_Z => self.shift_sub(-0.1), VK_X => self.shift_sub(0.1),
             VK_OEM_4 => self.set_speed(speed - 0.25), VK_OEM_6 => self.set_speed(speed + 0.25),
             VK_ESCAPE => {
                 let exit = self.core.read().ctx.profile.settings.esc_exit_fullscreen;
@@ -1040,8 +1080,10 @@ impl App {
                 self.animating = true;
                 let (again, flow, peers) = self.pl.as_ref().map(|p| (p.again, p.flow, p.peers)).unwrap_or_default();
                 let s = match phase { _ if again > 0 => "المصدر بطيء، نحاول معه مرة ثانية", Phase::Find => "نختار أسرع مصدر", Phase::Server => "نشغّل خادم التورنت", _ => "يبدأ التشغيل" };
+                // Most of the time there is nothing worth saying before the picture is there.
+                let s = if secs > 3 || again > 0 { s } else { "" };
                 self.g.text(s, r(60., cy + 145., w - 120., 30.), t(17., W::Bold, HI).center());
-                if let Some(s) = src { self.g.text(&s, r(w / 2. - 350., cy + 178., 700., 26.), t(14., W::Medium, DIM).body().center()); }
+                if let Some(s) = src.filter(|_| secs > 3) { self.g.text(&s, r(w / 2. - 350., cy + 178., 700., 26.), t(14., W::Medium, DIM).body().center()); }
                 if let Some(f) = flow.filter(|_| secs > 3) {
                     let s = crate::lang::pick(format!("{:.1} ميجا في الثانية  ·  متصلين: {peers}", f / 1e6), format!("{:.1} MB/s  ·  {peers} peers", f / 1e6));
                     self.g.text(&s, r(60., cy + 268., w - 120., 26.), t(14., W::Bold, MUTED).center());
@@ -1077,6 +1119,7 @@ impl App {
         let room = if menu == Menu::Subs { w - 640f32.min(w - 56.) - 28. } else { w - side };
         self.draw_cue(&line, if room > 300. { r(0., 0., room, h) } else { full }, lift);
         self.skip_ui(dur, k);
+        self.party_over(menu != Menu::None || listed);
         if k < 0.02 { return }
         if k < 0.4 { return }
         let whole = w;
@@ -1139,6 +1182,7 @@ impl App {
         let mut b = |a: &mut App, i: &'static str, f: fn(&mut App)| if fits { a.button(r(x, y, 46., 46.), i, "", false, f); x -= 54.; };
         b(self, icons::FULL, crate::toggle_fullscreen);
         b(self, icons::SUBS, |a| a.menu(Menu::Subs));
+        if self.cfg.party { b(self, icons::PARTY, |a| a.party_chat()); }
         b(self, icons::AUDIO, |a| a.menu(Menu::Audio));
         b(self, icons::SPEED, |a| a.menu(Menu::Speed));
         if self.pl.as_ref().is_some_and(|p| p.want.is_some() && p.cur.as_ref().is_some_and(|c| c.req.is_some())) { b(self, icons::LIST, |a| a.open_sources()); }
@@ -1282,7 +1326,7 @@ impl App {
         self.unclip();
     }
     /// Height the controls take at the bottom.
-    fn osd_h(&self) -> f32 { if self.cfg.look.float { 134. } else { 118. } }
+    pub fn osd_h(&self) -> f32 { if self.cfg.look.float { 134. } else { 118. } }
     fn skip_ui(&mut self, dur: f64, osd: f32) {
         let Some(p) = &self.pl else { return };
         let (zone, time, closed, known) = (p.zone, p.time, p.next_closed, p.segs.intro.is_some());
@@ -1445,6 +1489,7 @@ impl App {
     }
     pub fn close_menu(&mut self) { if let Some(p) = &mut self.pl { p.menu = Menu::None; p.moved = Instant::now(); } }
     fn player_menu(&mut self, menu: Menu, speed: f64) {
+        if menu == Menu::Party { if self.party.is_some() { self.party_menu(); } else { self.close_menu(); } return }
         if menu == Menu::Subs { return self.subs_menu() }
         if menu == Menu::Sources {
             let (w, h) = (480f32.min(self.g.w - 56.), (self.g.h - 200.).min(620.));
@@ -1498,7 +1543,7 @@ impl App {
         if !swarm || self.warmed == hash { return }
         let Some(url) = self.server.url() else { return };
         let sources: Vec<String> = announce.iter().map(|a| if a.starts_with("tracker:") || a.starts_with("dht:") { a.clone() } else { format!("tracker:{a}") }).collect();
-        let body = serde_json::json!({ "torrent": { "infoHash": hash }, "peerSearch": { "sources": sources, "min": 40, "max": 200 }, "guessFileIdx": false }).to_string();
+        let body = serde_json::json!({ "torrent": { "infoHash": hash }, "peerSearch": { "sources": sources, "min": 40, "max": 150 }, "guessFileIdx": false }).to_string();
         let to = format!("{}/{hash}/create", url.trim_end_matches('/'));
         self.warmed = hash;
         crate::env::RT.spawn(async move { let _ = crate::env::HTTP.post(to).header("content-type", "application/json").body(body).send().await; });

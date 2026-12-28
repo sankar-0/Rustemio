@@ -65,11 +65,22 @@ impl App {
             }
         });
     }
+    pub fn load_anime(&mut self) {
+        if !self.cfg.anime || self.page != Page::Home || self.pl.is_some() || self.t0.elapsed().as_millis() < 1200 { return }
+        // Once more after a while, should the net have been away.
+        if self.anime_at.is_some_and(|t| self.anime.iter().all(|v| !v.is_empty()) || t.elapsed().as_secs() < 60) { return }
+        self.anime_at = Some(std::time::Instant::now());
+        self.spawn(async move {
+            let (a, b) = futures::join!(extra::anime(false), extra::anime(true));
+            Box::new(move |x: &mut App| x.anime = [x.cards_of(a), x.cards_of(b)]) as Job
+        });
+    }
     /// After a change of language or country.
     pub fn forget_extra(&mut self) {
         self.extra = Extra::default();
         self.lists.clear();
         self.sets = Default::default();
+        (self.anime, self.anime_at) = Default::default();
         self.sets_asked = false;
     }
 

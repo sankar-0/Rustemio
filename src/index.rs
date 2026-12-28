@@ -113,10 +113,12 @@ pub fn wanted(head: &[u8], total: u64) -> (u64, Vec<(u64, u64)>) {
     let last = total.saturating_sub(1);
     let mut far = vec![];
     if let Some(base) = segment(head) {
+        // Fonts and covers in front of the film are jumped over; what comes right behind them is not.
+        if let Some(end) = files_end(head, base) && end > MB && end < total { far.push((end, (end + MB / 2).min(last))); }
         for k in get(&head[base..], 0x114D9B74).map(kids).unwrap_or_default().into_iter().filter(|k| k.0 == 0x4DBB) {
             let (Some(id), Some(p)) = (get(k.1, 0x53AB).map(be), get(k.1, 0x53AC).map(be)) else { continue };
             let p = base as u64 + p;
-            if !matches!(id, 0x1C53BB6B | 0x1F43B675) && p > MB && p < total { far.push((p, (p + MB / 4).min(last))); }
+            if !matches!(id, 0x1C53BB6B | 0x1F43B675 | 0x1941A469) && p > MB && p < total { far.push((p, (p + MB / 4).min(last))); }
         }
     } else if head.get(..4) == Some(b"RIFF") && head.get(8..12) == Some(b"AVI ") {
         let (mut i, le) = (12usize, |i: usize| head.get(i..i + 4).map(|b| u32::from_le_bytes(b.try_into().unwrap()) as u64));
@@ -130,6 +132,17 @@ pub fn wanted(head: &[u8], total: u64) -> (u64, Vec<(u64, u64)>) {
         else if let Some(n) = at(head, i as usize, 4) { return ((i + n + MB / 2).clamp(MB, 12 * MB).min(total), far) }
     }
     (MB.min(total), far)
+}
+/// Where the files packed into an MKV end, when they come before the film.
+fn files_end(head: &[u8], base: usize) -> Option<u64> {
+    let mut i = base;
+    loop {
+        let (id, s, n) = element(head, i)?;
+        if id == 0x1F43B675 { return None }
+        let end = s.checked_add(n?)?;
+        if id == 0x1941A469 { return Some(end as u64) }
+        i = end;
+    }
 }
 /// Width and height of the picture, from the start of a file or of an MP4's index.
 pub fn picture(b: &[u8]) -> Option<(u32, u32)> {
@@ -217,5 +230,10 @@ mod tests {
         assert_eq!(seek(&head, &cues, 5.), Some(base + 9000));
         assert_eq!(seek(&head, &cues, 60.), Some(base + 20000));
         assert_eq!(index_at(b"RIFFxxxxAVI "), None);
+        // Eight megabytes of fonts between the head and the film.
+        let mut fonts = [&head[..], &[0x19, 0x41, 0xA4, 0x69, 0x10, 0x80, 0, 0]].concat();
+        let end = fonts.len() as u64 + (8 << 20);
+        fonts.extend([0; 100]);
+        assert_eq!(wanted(&fonts, 100 << 20).1, vec![(end, end + (1 << 19))]);
     }
 }

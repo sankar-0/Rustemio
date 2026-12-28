@@ -115,6 +115,16 @@ pub async fn market(ty: &str, id: &str, name: &str, country: &str) -> (Vec<Found
     if at.is_empty() { at = offers(&["RENT", "BUY"]); }
     (titles(&n["similarTitlesV2"]), at)
 }
+/// Anime by itself: cartoons that a Japanese studio only had a share in stay out, but for a few that belong.
+pub async fn anime(films: bool) -> Vec<Found> {
+    const Q: &str = "query A($c:Country!,$l:Language!,$f:TitleFilter){popularTitles(country:$c,first:90,filter:$f){edges{node{objectType content(country:$c,language:$l){title productionCountries originalReleaseYear posterUrl(profile:S332) externalIds{imdbId}}}}}}";
+    const ALSO: [&str; 6] = ["tt12343534", "tt21209876", "tt0214341", "tt0347149", "tt0113568", "tt0318871"];
+    let Some(mut d) = ask(Q, json!({ "c": "US", "l": tongue(), "f": { "genres": ["ani"], "productionCountries": ["JP"], "objectTypes": [if films { "MOVIE" } else { "SHOW" }] } })).await else { return vec![] };
+    if let Some(v) = d["popularTitles"]["edges"].as_array_mut() {
+        v.retain(|e| { let c = &e["node"]["content"]; c["productionCountries"] == json!(["JP"]) || c["externalIds"]["imdbId"].as_str().is_some_and(|i| ALSO.contains(&i)) });
+    }
+    titles(&d["popularTitles"])
+}
 /// One page of what a service has, most watched first, and where the next page starts.
 pub async fn service(i: usize, series: bool, after: String) -> Option<(Vec<Found>, Option<String>)> {
     const Q: &str = "query P($c:Country!,$l:Language!,$f:TitleFilter,$a:String){popularTitles(country:$c,first:40,after:$a,filter:$f){pageInfo{endCursor hasNextPage} edges{node{objectType content(country:$c,language:$l){title originalReleaseYear posterUrl(profile:S332) externalIds{imdbId}}}}}}";
