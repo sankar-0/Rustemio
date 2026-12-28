@@ -159,16 +159,22 @@ impl App {
                 if self.cfg.glass == 0 { self.g.fill(b.grow(1.), 33., C(0x050506, 0.6)); }
                 self.sheet(b, 32., C(0x101012, 0.94));
                 self.hit(b, |_| {});
+                let spot = |i: usize| b.right() - 10. - (i as f32 + 0.5) * step;
+                let place = items.iter().position(|x| x.0 == self.page);
+                let bead = place.map(|i| self.drop_at("navbar", spot(i)));
+                let pill = |x: f32| r(x - step / 2. + 2., b.y + 6., step - 4., 54.);
+                // At rest it lies under the signs, on the move it runs over them.
+                if let Some(d) = bead.filter(|d| d.2 < 0.05) { self.drop(pill(d.0), false, d); }
                 for (i, (p, ic, label)) in items.into_iter().enumerate() {
                     let a = r(b.right() - 10. - (i + 1) as f32 * step, b.y + 5., step, 56.);
                     let on = self.page == p;
                     let k = self.anim(key("nav", i), (on || self.hov(a)) as u8 as f32);
-                    if on { self.g.fill(a.grow(-2.), 26., ACC); }
-                    let c = if on { ONA } else if k > 0.5 { HI } else { C(0x9a9aa2, 1.) };
+                    let c = if on { ACC } else if k > 0.5 { HI } else { C(0xb4b4bc, 1.) };
                     self.g.icon(ic, a.x + a.w / 2., a.y + 20. - 3. * k * !on as u8 as f32, 21., c, false);
                     self.g.text(label, r(a.x - 4., a.y + 33., a.w + 8., 20.), t(11.5, W::Bold, c).center());
                     self.hit(a, move |a| a.go(p));
                 }
+                if let Some(d) = bead.filter(|d| d.2 >= 0.05) { self.drop(pill(d.0), false, d); }
             }
             n => {
                 let nav = self.nav();
@@ -176,13 +182,16 @@ impl App {
                 self.g.icon(icons::MARK, w - nav / 2., 40., if n == 0 { 38. } else { 30. }, HI, true);
                 let step = ((h - 170.) / n6).min(if n == 0 { 82. } else { 60. });
                 let top = if n == 0 { 90. } else { (h - n6 * step) / 2. };
+                let place = items.iter().position(|x| x.0 == self.page);
+                let bead = place.map(|i| self.drop_at("navside", top + (i as f32 + 0.5) * step - 4.));
+                let pill = |y: f32| r(w - nav + 8., y - (step - 8.) / 2., nav - 16., step - 8.);
+                if let Some(d) = bead.filter(|d| d.2 < 0.05) { self.drop(pill(d.0), true, d); }
                 for (i, (p, ic, label)) in items.into_iter().enumerate() {
                     let a = r(w - nav + 8., top + i as f32 * step, nav - 16., step - 8.);
                     let on = self.page == p;
                     let h = self.hov(a);
                     let k = self.anim(key("nav", i), (on || h) as u8 as f32);
-                    if on { self.g.fill(a, 16., C(0xffffff, 0.12)); }
-                    let c = if k > 0.5 { HI } else { C(0x9a9aa2, 1.) };
+                    let c = if on { ACC } else if k > 0.5 { HI } else { C(0x9a9aa2, 1.) };
                     self.g.icon(ic, a.x + a.w / 2., a.y + a.h * if n == 0 { 0.36 } else { 0.5 }, 23., c, false);
                     if p == Page::Settings && self.has_update() { self.g.circle(a.x + a.w / 2. - 13., a.y + 12., 4.5, ACC); }
                     if n == 0 { self.g.text(label, r(a.x - 6., a.y + a.h * 0.58, a.w + 12., 22.), t(12.5, W::Bold, c).center()); }
@@ -194,6 +203,7 @@ impl App {
                     }
                     self.hit(a, move |a| a.go(p));
                 }
+                if let Some(d) = bead.filter(|d| d.2 >= 0.05) { self.drop(pill(d.0), true, d); }
             }
         }
         if self.page != Page::Details { self.field(Field::Search, search, "ابحث بالاسم أو بوصف القصة، أو الصق رابطًا", icons::SEARCH); }

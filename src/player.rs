@@ -1146,16 +1146,17 @@ impl App {
         }
         let bar = r(32. + m, h - 104. - up, w - 64. - 2. * m, 28.);
         let hov = self.hov(bar);
-        let th = 4. + 3. * self.anim(key("bar", 0), hov as u8 as f32);
+        let grip = self.grip("timeline", bar);
+        let th = 5. + 3. * self.anim(key("bar", 0), (hov || grip > 0.) as u8 as f32);
         let line = |f: f64| r(bar.x, bar.y + 14. - th / 2., bar.w * f.clamp(0., 1.) as f32, th);
         self.g.fill(line(1.), th / 2., C(0xffffff, 0.22));
         if dur > 0. {
             self.g.fill(line(cache / dur), th / 2., C(0xffffff, 0.3));
             self.g.fill(line(time / dur), th / 2., ACC);
-            self.g.circle(line(time / dur).right(), bar.y + 14., th + 2., ACC);
+            self.knob(line(time / dur).right(), bar.y + 14., 46., 30., grip);
             if hov {
                 let f = (self.mouse.0 - bar.x) / bar.w;
-                let b = r((self.mouse.0 - 40.).clamp(8., w - 88.), bar.y - 32., 80., 28.);
+                let b = r((self.mouse.0 - 40.).clamp(8., w - 88.), bar.y - 36., 80., 28.);
                 self.g.fill(b, 8., ACC);
                 self.g.text(&clock(f as f64 * dur), b, t(14., W::Bold, ONA).center().mid());
             }
@@ -1170,11 +1171,12 @@ impl App {
         let has_next = self.core.read().player.next_video.is_some();
         if has_next { b(self, icons::NEXT, |a| a.play_next()); }
         b(self, if muted { icons::MUTE } else { icons::VOLUME }, |a| a.mute());
-        let v = r(x, y, 100., 46.);
+        let v = r(x + 12., y, 94., 46.);
         self.g.fill(r(v.x, y + 21., v.w, 4.), 2., C(0xffffff, 0.22));
         let vf = (self.cfg.volume as f32 / self.cfg.vol_max as f32).min(1.);
         self.g.fill(r(v.x, y + 21., v.w * vf, 4.), 2., ACC);
-        self.g.circle(v.x + v.w * vf, y + 23., 6., ACC);
+        let grip = self.grip("volume", v);
+        self.knob(v.x + v.w * vf, y + 23., 36., 24., grip);
         self.slider(v, |a, f, _| a.vol((f * a.cfg.vol_max as f32) as f64));
         self.g.text(&format!("{} / {}", clock(time), clock(dur)), r(x + 118., y, 220., 46.), t(15., W::Bold, HI).left().mid());
         let mut x = w - 74. - m;

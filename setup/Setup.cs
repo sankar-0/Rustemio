@@ -37,6 +37,20 @@ static class Work {
             return string.IsNullOrEmpty(d) ? Path.Combine(Known(Environment.SpecialFolder.LocalApplicationData), "Programs", "Rustemio") : d;
         }
     }
+    /// What was typed or pasted, as the folder to install to; null when it is none. Takes the path as Explorer copies it, in quotes,
+    /// with %NAMES% in it, or that of the program itself. Always a folder of its own, so removal never meets other files.
+    public static string Clean(string s) {
+        try {
+            s = new string((s ?? "").Where(c => !char.IsControl(c) && char.GetUnicodeCategory(c) != System.Globalization.UnicodeCategory.Format).ToArray()).Trim().Trim('"', '\'', '“', '”').Trim();
+            if (s.StartsWith("file:///", StringComparison.OrdinalIgnoreCase)) s = new Uri(s).LocalPath;
+            s = Environment.ExpandEnvironmentVariables(s).Replace('/', '\\');
+            if (s.Length < 3 || !char.IsLetter(s[0]) || s[1] != ':' || s[2] != '\\' || !Directory.Exists(s.Substring(0, 3))) return null;
+            if (s.IndexOfAny(new[] { '<', '>', '|', '?', '*', '"' }) >= 0 || s.IndexOf(':', 2) >= 0) return null;
+            if (s.EndsWith(".exe", StringComparison.OrdinalIgnoreCase)) s = Path.GetDirectoryName(s);
+            s = Path.GetFullPath(s).TrimEnd('\\');
+            return Path.GetFileName(s).Equals("Rustemio", StringComparison.OrdinalIgnoreCase) || File.Exists(Path.Combine(s, "rustemio.exe")) ? s : Path.Combine(s + "\\", "Rustemio");
+        } catch (Exception) { return null; }
+    }
     /// Settings of a portable copy lying next to the installer, unless the target has its own already.
     public static string OldData(string dir) {
         var d = Path.Combine(Path.GetDirectoryName(Self), "data");
@@ -220,13 +234,13 @@ static class Program {
         Window w; using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("xaml")) w = (Window)XamlReader.Load(s);
         using (var s = Assembly.GetExecutingAssembly().GetManifestResourceStream("logo")) { var m = new MemoryStream(); s.CopyTo(m); m.Position = 0; w.Icon = BitmapDecoder.Create(m, BitmapCreateOptions.None, BitmapCacheOption.OnLoad).Frames.OrderByDescending(f => f.PixelWidth).First(); }
         Get<Image>(w, "Logo").Source = w.Icon;
-        TextBlock head = Get<TextBlock>(w, "Head"), sub = Get<TextBlock>(w, "Sub"), note = Get<TextBlock>(w, "Note"), folder = Get<TextBlock>(w, "Folder");
+        TextBlock head = Get<TextBlock>(w, "Head"), sub = Get<TextBlock>(w, "Sub"), note = Get<TextBlock>(w, "Note"); var folder = Get<TextBox>(w, "Folder"); var paste = Get<Button>(w, "Paste");
         Button go = Get<Button>(w, "Go"), close = Get<Button>(w, "Close"), browse = Get<Button>(w, "Browse");
         CheckBox desktop = Get<CheckBox>(w, "Desktop"), move = Get<CheckBox>(w, "Move"), purge = Get<CheckBox>(w, "Purge");
         var options = Get<StackPanel>(w, "Options");
         var root = Get<Grid>(w, "Root"); var lang = Get<Button>(w, "Lang"); var bar = Get<Border>(w, "Bar");
         TextBlock percent = Get<TextBlock>(w, "Percent"); var progress = Get<StackPanel>(w, "Progress");
-        bool busy = false, done = false; string old = null;
+        bool busy = false, done = false, typing = false; string old = null;
         Action words = () => {
             // English has a plain face of its own; Thmanyah is drawn for Arabic.
             w.FontFamily = Say.En ? new FontFamily("Segoe UI Variable Display, Segoe UI") : new FontFamily(new Uri("pack://application:,,,/"), "./fonts/#" + Ver.Font + ", Segoe UI");
@@ -235,7 +249,8 @@ static class Program {
             lang.FontFamily = Say.En ? new FontFamily(new Uri("pack://application:,,,/"), "./fonts/#" + Ver.Font) : new FontFamily("Segoe UI Variable Display, Segoe UI");
             Get<TextBlock>(w, "Tag").Text = Say.It("أفلامك ومسلسلاتك في مكان واحد", "All your movies and series");
             Get<TextBlock>(w, "Version").Text = Say.It("الإصدار ", "Version ") + Ver.Text;
-            browse.Content = Say.It("تغيير", "Change");
+            browse.Content = Say.It("تغيير", "Change"); paste.Content = Say.It("لصق", "Paste");
+            System.Windows.Automation.AutomationProperties.SetName(folder, Say.It("مكان التثبيت", "Where to install"));
             desktop.Content = Say.It("اختصار على سطح المكتب", "Desktop shortcut");
             move.Content = Say.It("انقل إعداداتي ومكتبتي من النسخة الموجودة", "Bring my settings and library from the copy here");
             purge.Content = Say.It("احذف إعداداتي ومكتبتي من هذا الجهاز أيضًا", "Also delete my settings and library from this PC");
@@ -244,7 +259,9 @@ static class Program {
 
         Action refresh = () => {
             words();
-            folder.Text = dir; folder.ToolTip = dir;
+            // While the user writes, the text is left alone.
+            if (!typing) folder.Text = dir;
+            folder.ToolTip = dir;
             old = remove ? null : Work.OldData(dir);
             bool update = !remove && File.Exists(Path.Combine(dir, "rustemio.exe"));
             head.Text = remove ? Say.It("إلغاء تثبيت Rustemio", "Uninstall Rustemio") : update ? Say.It("تحديث Rustemio", "Update Rustemio") : Say.It("تثبيت Rustemio", "Install Rustemio");
@@ -257,6 +274,22 @@ static class Program {
             note.Text = string.Join("\n", n); Show(note, n.Count > 0);
         };
         refresh();
+        string bad = null;
+        Func<bool> take = () => {
+            var d = Work.Clean(folder.Text);
+            bad = d == null ? Say.It("هذا المسار ما يصلح. اكتبه كامل مثل D:\\Programs\\Rustemio", "This path does not work. Write all of it, like D:\\Programs\\Rustemio") : null;
+            if (d != null) dir = d;
+            return d != null;
+        };
+        folder.TextChanged += (o, e) => { if (typing || !folder.IsKeyboardFocusWithin) return; typing = true; if (take()) refresh(); typing = false; };
+        folder.GotKeyboardFocus += (o, e) => folder.Dispatcher.BeginInvoke((Action)folder.SelectAll);
+        folder.LostKeyboardFocus += (o, e) => { if (busy || done) return; if (take()) refresh(); else { note.Text = bad; Show(note, true); } };
+        paste.Click += (o, e) => {
+            string t = null; try { t = Clipboard.ContainsFileDropList() ? Clipboard.GetFileDropList()[0] : Clipboard.GetText(); } catch (Exception) { }
+            if (string.IsNullOrWhiteSpace(t)) { note.Text = Say.It("ما فيه مسار منسوخ", "No path was copied"); Show(note, true); return; }
+            typing = true; folder.Text = t.Trim(); typing = false;
+            if (take()) refresh(); else { note.Text = bad; Show(note, true); }
+        };
         lang.Click += (o, e) => { if (busy || done) return; Say.En = !Say.En; refresh(); };
         close.Click += (o, e) => w.Close();
         w.Closing += (o, e) => { if (busy) e.Cancel = true; };
@@ -265,8 +298,7 @@ static class Program {
         w.SourceInitialized += (o, e) => { var h = new WindowInteropHelper(w).Handle; int round = 2, edge = 0x3A3530; DwmSetWindowAttribute(h, 33, ref round, 4); DwmSetWindowAttribute(h, 34, ref edge, 4); };
         browse.Click += (o, e) => {
             using (var d = new System.Windows.Forms.FolderBrowserDialog { Description = Say.It("اختر مكان التثبيت", "Choose where to install") }) if (d.ShowDialog() == System.Windows.Forms.DialogResult.OK) {
-                // Always a folder of its own, so removal never meets other files.
-                dir = Path.GetFileName(d.SelectedPath).Equals("Rustemio", StringComparison.OrdinalIgnoreCase) ? d.SelectedPath : Path.Combine(d.SelectedPath, "Rustemio");
+                dir = Work.Clean(d.SelectedPath) ?? dir;
                 refresh();
             }
         };
@@ -275,6 +307,7 @@ static class Program {
         go.Click += async (o, e) => {
             if (busy) return;
             if (done) { if (!remove) launch(); w.Close(); return; }
+            if (!remove && !auto) { if (!take()) { note.Text = bad; Show(note, true); return; } folder.Text = dir; }
             bool link = desktop.IsChecked == true, wipe = purge.IsChecked == true; var data = move.IsChecked == true ? old : null;
             busy = true; go.IsEnabled = false; go.Opacity = 0.5; go.Content = remove ? Say.It("جاري الحذف", "Removing") : Say.It("جاري التثبيت", "Installing");
             Show(options, false); Show(note, false); Show(lang, false); Show(progress, !remove); show(0);

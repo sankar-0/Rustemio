@@ -197,7 +197,7 @@ pub struct App {
     pub page: Page, pub stack: Vec<(Page, Option<(String, String)>)>, pub modal: Modal, pub pl: Option<Pl>, pub mpv: Option<crate::mpv::Mpv>, pub mpv_idle: Instant, pub warmed: String, pub race: Option<crate::race::Race>, pub cues: HashMap<String, Option<Rc<Vec<crate::subs::Cue>>>>, pub cue_q: String, pub cue_jump: bool, pub style_len: f32, pub pre: Option<crate::player::Pre>, pub intent: Option<(String, Instant)>, pub resting: Option<(String, String, String, Instant)>, pub srcs_at: Option<(String, Instant)>, pub set_len: f32, pub cache_mb: Option<u64>,
     pub mouse: (f32, f32), pub press: Option<(f32, f32)>, pub wheel: f32, pub shift: bool, pub focus: Option<Field>, pub sel_all: bool,
     pub texts: HashMap<Field, String>, hits: Vec<Hit>, pub sliders: Vec<Slider>, drag: Option<Slider>, clip: Vec<R>,
-    anims: HashMap<u64, f32>, pub scrolls: HashMap<String, (f32, f32)>, pub dt: f32, last: Instant, pub t0: Instant, pub animating: bool, pub dirty: bool, pub in_modal: bool,
+    pub anims: HashMap<u64, f32>, pub scrolls: HashMap<String, (f32, f32)>, pub dt: f32, last: Instant, pub t0: Instant, pub animating: bool, pub dirty: bool, pub in_modal: bool,
     hover_card: Option<(String, Instant, bool)>, card_seen: bool,
     pub rows: Vec<Row>, pub ar_rows: Vec<Row>, pub cont: Rc<Vec<Rc<Card>>>, pub search_rows: Vec<Row>, pub found: Vec<Rc<Card>>, pub story: Vec<Rc<Card>>, pub story_on: u8, pub story_first: bool, pub looking: bool, pub art_at: Option<(String, Instant)>, pub query: String, search_at: Option<Instant>,
     pub disc: Rc<Vec<Rc<Card>>>, pub lib: Rc<Vec<Rc<Card>>>, pub det: Det, pub season: u32, pub show_src: bool,
@@ -210,6 +210,8 @@ pub struct App {
     pub extra: crate::pages::Extra, pub lists: HashMap<String, crate::pages::Listing>, pub list: String, pub sets: Rc<Vec<Rc<Card>>>, pub sets_asked: bool, pub moved: Instant, pub greets: Vec<crate::race::Greet>, pub greet_at: Instant, pub on_screen: Vec<(String, String, f32, f32)>, ahead: Vec<(String, String, Option<String>)>, ahead_of: std::collections::HashSet<String>, ahead_at: Instant, pub anime: [Rc<Vec<Rc<Card>>>; 2], pub anime_at: Option<Instant>, pub det_len: f32, pub src_q: u32, pub src_menu: bool, pub src_rest: Option<(String, Instant)>, pub sub_drag: Option<(String, f32)>, pub sub_top: f32, pub origin: (String, &'static str), pub played: HashMap<String, crate::pages::Last>,
 }
 
+/// Where the drop beside the search field is.
+fn whole_orb(a: R) -> R { r(a.x, a.y, a.h, a.h) }
 pub fn key(s: &str, i: usize) -> u64 {
     use std::hash::{Hash, Hasher};
     let mut h = std::hash::DefaultHasher::new();
@@ -886,6 +888,10 @@ impl App {
         p
     }
     pub fn dragging(&self) -> bool { self.drag.is_some() }
+    /// The slider that is being moved.
+    pub fn held(&self) -> Option<R> { self.drag.as_ref().map(|d| d.0) }
+    /// The button of the mouse is down on it.
+    pub fn pressed(&self, a: R) -> bool { let a = self.g.place(a).and(self.clip.last().unwrap()); self.press.is_some_and(|p| a.has(p)) && a.has(self.mouse) }
     /// Titles follow the interface language unless changed afterwards.
     pub fn set_lang(&mut self, l: &str) {
         self.cfg.lang = l.into();
@@ -997,7 +1003,7 @@ impl App {
         let h = self.hov(a);
         let k = self.anim(key("btn", (a.x * 7. + a.y * 1313.) as usize), h as u8 as f32);
         let (bg, fg) = if primary { (ACC.a(1. - 0.14 * k), ONA) } else { (C(0xffffff, 0.09 + 0.1 * k), HI) };
-        if !primary && self.lit() && self.g.refract(a, a.h / 2., if self.cfg.glass == 1 { 1.5 } else { 7. }) { self.g.fill(a, a.h / 2., C(0x101012, 0.25)); self.g.fill(a, a.h / 2., bg); if self.cfg.look.rim { self.g.rim(a, a.h / 2., 0.8 + 0.2 * k); } } else { self.g.fill(a, a.h / 2., bg); }
+        if !primary && self.lit() && self.g.refract(a, a.h / 2., if self.cfg.glass == 1 { 1.2 } else { 7. }) { self.g.fill(a, a.h / 2., C(0x101012, 0.3)); self.g.fill(a, a.h / 2., bg); if self.cfg.look.rim { self.g.glow(a, a.h / 2., 0.85 + 0.15 * k); } } else { self.g.fill(a, a.h / 2., bg); }
         if label.is_empty() { self.g.icon(icon, a.x + a.w / 2., a.y + a.h / 2., a.h * 0.44, fg, primary); }
         else if icon.is_empty() { self.g.text(label, a, t(a.h * 0.36, W::Bold, fg).center().mid()); }
         else {
@@ -1021,10 +1027,38 @@ impl App {
     }
     pub fn field(&mut self, f: Field, a: R, hint: &str, icon: &'static str) {
         let on = self.focus == Some(f);
-        if self.page == Page::Home || (self.lit() && f == Field::Search) { if self.cfg.glass > 0 { self.sheet(a, a.h / 2., C(0x0a0a0c, 0.72)); } else { self.g.fill(a, a.h / 2., C(0x0a0a0c, 0.72)); } }
-        self.g.fill(a, a.h / 2., C(0xffffff, if on { 0.14 } else { 0.08 }));
-        if on { self.g.stroke(a, a.h / 2., C(0xffffff, 0.55), 1.2); }
-        self.g.icon(icon, a.right() - 24., a.y + a.h / 2., 19., if on { HI } else { MUTED }, false);
+        let look = f == Field::Search;
+        // The search field: once something is written, a drop of glass that empties it parts from its end.
+        let full = look && self.texts.get(&f).is_some_and(|t| !t.is_empty());
+        let part = if look { self.anim(key("orb", 0), full as u8 as f32) } else { 0. };
+        let wide = if look { self.anim(key("orb", 1), (on || full) as u8 as f32) } else { 0. };
+        let whole = a;
+        let a = if look {
+            let (grow, gone) = ((wide * 2.).round(), (part * (a.h + 8.) / 4.).round() * 4.);
+            r(a.x - grow + gone, a.y - grow / 2., a.w + 2. * grow - gone, a.h + grow)
+        } else { a };
+        if look && self.cfg.glass > 0 {
+            if part > 0.04 {
+                // It springs out a little too far and settles.
+                let p = part - 1.;
+                let d = whole.h * (0.45 + 0.55 * (1. + 2.7 * p * p * p + 1.7 * p * p)).max(0.2);
+                let q = r(whole.x + (whole.h - d) / 2., whole.y + (whole.h - d) / 2., (d / 2.).round() * 2., (d / 2.).round() * 2.);
+                let h = self.hov(whole_orb(whole));
+                if self.g.refract(q, q.w / 2., 1.2) { self.g.fill(q, q.w / 2., C(0x000000, 0.28)); self.g.fill(q, q.w / 2., C(0xffffff, if h { 0.2 } else { 0.07 })); self.g.glow(q, q.w / 2., part); }
+                self.g.icon(icons::CLOSE, q.x + q.w / 2., q.y + q.h / 2., q.h * 0.42, HI.a(part), false);
+            }
+            if self.cfg.look.rim { self.g.shade(a, a.h / 2.); }
+            if self.g.refract(a, a.h / 2., if self.cfg.glass == 1 { 1.6 } else { 9. }) {
+                self.g.fill(a, a.h / 2., C(0x000000, if self.page == Page::Home { 0.34 } else { 0.1 }));
+                self.g.fill(a, a.h / 2., C(0xffffff, 0.06 + 0.04 * wide));
+                if self.cfg.look.rim { self.g.glow(a, a.h / 2., 0.85 + 0.15 * wide); }
+            } else { self.g.fill(a, a.h / 2., C(0x1c1c20, 0.9)); }
+        } else {
+            if self.page == Page::Home { self.g.fill(a, a.h / 2., C(0x0a0a0c, 0.72)); }
+            self.g.fill(a, a.h / 2., C(0xffffff, if on { 0.14 } else { 0.08 }));
+            if on { self.g.stroke(a, a.h / 2., C(0xffffff, 0.55), 1.2); }
+        }
+        self.g.icon(icon, a.right() - 26., a.y + a.h / 2., 20., if on || full { HI } else { MUTED }, false);
         let mut s = self.texts.get(&f).cloned().unwrap_or_default();
         if f == Field::Pass { s = "•".repeat(s.chars().count()); }
         let inner = r(a.x + 18., a.y, a.w - 62., a.h);
@@ -1043,6 +1077,7 @@ impl App {
             }
         }
         self.hit(a, move |a| { a.sel_all = a.focus != Some(f) && a.texts.get(&f).is_some_and(|t| !t.is_empty()); a.focus = Some(f); if f == Field::Search && a.page != Page::Search { a.go(Page::Search) } });
+        if full { self.hit(whole_orb(whole), |a| { a.texts.insert(Field::Search, String::new()); a.focus = Some(Field::Search); a.sel_all = false; a.search_at = Some(Instant::now()); if a.page != Page::Search { a.go(Page::Search); } }); }
     }
 
     /// Picture of an episode, from whichever address answers; the title's own backdrop stands in until then.

@@ -138,10 +138,17 @@ impl App {
         let bar = r(x, *y, w, 38.);
         self.g.fill(bar, 13., C(0xffffff, 0.08));
         let cw = (w - 6.) / opts.len() as f32;
+        // The colour runs from one to the other instead of jumping.
+        if let Some(i) = opts.iter().position(|o| o.1 == cur) {
+            let d = self.drop_at(label, bar.right() - 3. - (i as f32 + 0.5) * cw);
+            let (dw, dh) = (cw * (1. + d.1 * 0.7), 32. / (1. + d.1 * 0.4));
+            let q = r((d.0 - dw / 2.).max(bar.x + 2.), bar.y + 19. - dh / 2., dw, dh);
+            self.g.fill(r(q.x, q.y, q.w.min(bar.right() - 2. - q.x), q.h), 11., ACC);
+        }
         for (i, (l, v)) in opts.into_iter().enumerate() {
             let a = r(bar.right() - 3. - (i + 1) as f32 * cw, bar.y + 3., cw, 32.);
             let on = v == cur;
-            if on { self.g.fill(a, 11., ACC); } else if self.hov(a) { self.g.fill(a, 11., C(0xffffff, 0.1)); }
+            if on {} else if self.hov(a) { self.g.fill(a, 11., C(0xffffff, 0.1)); }
             self.g.text(l, a, t(13., W::Bold, if on { ONA } else { HI }).center().mid());
             self.hit(a, move |a| { a.mark(); set(a, v.clone()); a.save_cfg(); });
         }
@@ -154,21 +161,17 @@ impl App {
         let m = self.g.mirror(None);
         if hues { for i in 0..24 { self.g.fill(r(b.x + b.w * i as f32 / 24., b.y, b.w / 24. + 0.5, 6.), 0., raw(hsv((i as f32 + 0.5) / 24., 0.7, 0.95))); } }
         else { self.g.fill(b, 3., C(0xffffff, 0.16)); self.g.fill(r(b.x, b.y, b.w * f, 6.), 3., ACC); }
-        self.g.circle(b.x + b.w * f, b.y + 3., 10., C(0, 0.35));
-        self.g.circle(b.x + b.w * f, b.y + 3., 8.5, WHITE);
+        let k = self.grip(label, r(b.x, b.y - 12., b.w, 30.));
+        self.knob(b.x + b.w * f, b.y + 3., 44., 29., k);
         self.g.mirror(m);
         self.slider(self.g.place(r(b.x, *y + 24., b.w, 30.)), move |a, f, done| { if !a.dragging() { a.mark(); } set(a, f); a.dirty = true; if done { a.save_cfg(); } });
         *y += 62.;
     }
     fn s_flag(&mut self, x: f32, y: &mut f32, w: f32, label: &str, on: bool, set: fn(&mut App, bool)) {
         let a = r(x, *y, w, 42.);
-        let k = self.anim(key(&format!("flag{label}"), 0), on as u8 as f32);
         if self.hov(a) { self.g.fill(a.grow(4.), 12., C(0xffffff, 0.05)); }
-        self.g.text(label, r(x + 60., a.y, w - 60., a.h), t(14.5, W::Bold, HI).mid());
-        let q = r(x, a.y + 9., 44., 24.);
-        self.g.fill(q, 12., C(0xffffff, 0.16));
-        self.g.fill(q, 12., ACC.a(k));
-        self.g.circle(q.x + 32. - 20. * k, q.y + 12., 9., if on { ONA } else { HI });
+        self.g.text(label, r(x + 72., a.y, w - 72., a.h), t(14.5, W::Bold, HI).mid());
+        self.switch(&format!("flag{label}"), r(x + 2., a.y + 9., 54., 24.), on, a);
         self.hit(a, move |a| { a.mark(); set(a, !on); a.save_cfg(); });
         *y += 48.;
     }

@@ -251,7 +251,8 @@ impl App {
         let m = self.g.mirror(None);
         self.g.fill(b, 2.5, C(0xffffff, 0.18));
         self.g.fill(r(b.x, b.y, b.w * f, b.h), 2.5, ACC);
-        self.g.circle(b.x + b.w * f, b.y + 2.5, 8., ACC);
+        let k = self.grip(label, r(b.x, a.y, b.w, a.h));
+        self.knob(b.x + b.w * f, b.y + 2.5, 40., 26., k);
         self.g.mirror(m);
         self.slider(self.g.place(r(b.x, a.y, b.w, a.h)), move |a, f, done| { set(a, f); a.dirty = true; if done { a.save_cfg(); } });
     }

@@ -691,7 +691,16 @@ impl App {
         }
         *y += a.h + 8.;
     }
-    pub fn on_off(&mut self, y: &mut f32, label: &str, hint: &str, cur: bool, set: fn(&mut App, bool)) { self.opt(y, label, hint, cur, vec![("تشغيل", true), ("إيقاف", false)], set) }
+    pub fn on_off(&mut self, y: &mut f32, label: &str, hint: &str, cur: bool, set: fn(&mut App, bool)) {
+        let a = r(30., *y, self.g.w - self.nav() - 260., 64.);
+        self.g.fill(a, 14., C(0xffffff, 0.045));
+        let b = r(a.x + 20., a.y + 18., 64., 28.);
+        self.switch(label, b, cur, a);
+        self.g.text(label, r(b.right() + 20., a.y + if hint.is_empty() { 18. } else { 6. }, a.right() - b.right() - 38., 28.), t(17., W::Bold, HI));
+        self.g.text(hint, r(b.right() + 20., a.y + 34., a.right() - b.right() - 38., 22.), t(13., W::Medium, DIM).body());
+        self.hit(a, move |a| set(a, !cur));
+        *y += 72.;
+    }
     fn themes(&mut self, y: &mut f32) {
         let w = self.g.w - self.nav();
         self.g.text("الثيم", r(30., *y, w - 260., 28.), t(17., W::Bold, HI));
