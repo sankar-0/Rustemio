@@ -71,6 +71,7 @@ struct DetailView: View {
     @StateObject private var m: DetailModel
     @EnvironmentObject var store: Store
     @EnvironmentObject var prefs: Prefs
+    @EnvironmentObject var hearts: Hearts
     @State private var season = -1
     @State private var pick: Target?
     struct Target: Identifiable { let id: String; let label: String }
@@ -119,11 +120,12 @@ struct DetailView: View {
     }
     private var target: Target { if let e = m.next { return Target(id: e.id, label: e.label) }; return Target(id: m.item.id, label: "") }
     private var buttons: some View {
-        HStack(spacing: 12) {
+        HStack(spacing: 9) {
             Button { play(target.id, target.label) } label: {
-                Label([store.place(m.item.id, target.id) > 0 ? L("أكمل", "Resume") : L("شاهد", "Watch"), target.label].filter { !$0.isEmpty }.joined(separator: " "), systemImage: "play.fill").font(.headline).foregroundStyle(.black).padding(.horizontal, 28).padding(.vertical, 14).background(.white, in: Capsule())
+                Label([store.place(m.item.id, target.id) > 0 ? L("أكمل", "Resume") : L("شاهد", "Watch"), target.label].filter { !$0.isEmpty }.joined(separator: " "), systemImage: "play.fill").font(.headline).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(.black).padding(.horizontal, 20).padding(.vertical, 14).background(.white, in: Capsule())
             }.disabled(!m.ready && m.item.type != "movie")
             round("list.bullet", L("المصادر", "Sources")) { pick = target }
+            round(hearts.has(m.item) ? "heart.fill" : "heart", L("المفضلة", "Favorites")) { hearts.toggle(m.item) }
             round(store.has(m.item) ? "checkmark" : "plus", L("مكتبتي", "Library")) { store.toggle(m.item) }
         }
     }
@@ -190,7 +192,7 @@ struct SourcesSheet: View {
         .task { for await f in Sources.find(type, video) { found = f }; done = true }
     }
     static func none(_ torrents: Int) -> String {
-        torrents > 0 ? L("كل المصادر اللي لقيناها تورنت (\(torrents))، وهذي النسخة تشغّل الروابط المباشرة بس. جرّب إضافة تعطي روابط مباشرة.", "Everything found is a torrent (\(torrents)), and this version plays direct links only. Try an add-on that gives direct links.")
+        torrents > 0 ? L("المشغل سليم، لكن كل المصادر (\(torrents)) تورنت، ونسخة الآيفون ما تشغّل التورنت. تحتاج إضافة تعطي روابط مباشرة، أو Torrentio مع Real-Debrid.", "The player is fine, but all \(torrents) sources are torrents, which this version cannot play. Use an add-on with direct links, or Torrentio with Real-Debrid.")
             : L("ما فيه مصادر. ضيف إضافة تعطي روابط مباشرة من الإعدادات.", "No sources. Install an add-on that gives direct links from Settings.")
     }
 }

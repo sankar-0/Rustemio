@@ -81,6 +81,7 @@ struct HomeView: View {
         }
         .background(Ink.bg.ignoresSafeArea()).ignoresSafeArea(edges: .top)
         .toolbar(.hidden, for: .navigationBar)
+        .overlay(alignment: .top) { HomeTop() }
         .refreshable { await store.refresh(); await load() }
         .task(id: store.addons.count) { await load() }
         .task(id: prefs.anime) { if prefs.anime { anime = await Anime.rows() } }
@@ -95,6 +96,30 @@ struct HomeView: View {
         let mixed = zip(x, y).flatMap { [$0, $1] } + (y.isEmpty ? x : [])
         let good = mixed.filter { !$0.bg.isEmpty && !$0.desc.isEmpty }
         if !good.isEmpty { hero = Array(good.prefix(7)) }
+    }
+}
+
+/// Oneself and the room, over the picture.
+struct HomeTop: View {
+    @EnvironmentObject var prefs: Prefs
+    @ObservedObject private var party = Party.shared
+    var body: some View {
+        HStack {
+            NavigationLink { ProfileView() } label: { MyAvatar(size: 38).padding(4).glass(Circle()) }.accessibilityLabel(L("حسابي", "My profile"))
+            Spacer()
+            if prefs.party {
+                NavigationLink { PartyView() } label: {
+                    HStack(spacing: 7) { Image(systemName: "person.2.fill"); if let r = party.room { Text("\(r.members.count + 1)") } }.font(.subheadline.weight(.bold)).frame(minWidth: 46, minHeight: 46).padding(.horizontal, party.room == nil ? 0 : 12).glass(Capsule())
+                }.accessibilityLabel(L("نتابع سوا", "Watch together"))
+            }
+        }.padding(.horizontal, 16).padding(.top, 4)
+    }
+}
+/// What the others in the room just did.
+struct PartyNote: View {
+    @ObservedObject private var party = Party.shared
+    var body: some View {
+        if !party.note.isEmpty { Text(party.note).font(.subheadline.weight(.bold)).lineLimit(2).padding(.horizontal, 18).padding(.vertical, 11).glass(Capsule()).padding(.top, 8).allowsHitTesting(false).transition(.opacity) }
     }
 }
 
@@ -227,19 +252,23 @@ struct SearchView: View {
 
 struct LibraryView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var hearts: Hearts
     @State private var kind = ""
     var body: some View {
-        let all = store.kept.filter { kind.isEmpty || $0.type == kind }
+        let all = kind == "heart" ? hearts.all : store.kept.filter { kind.isEmpty || $0.type == kind }
         ScrollView {
             Picker("", selection: $kind) {
-                Text(L("الكل", "All")).tag(""); Text(L("أفلام", "Movies")).tag("movie"); Text(L("مسلسلات", "Series")).tag("series")
+                Text(L("الكل", "All")).tag(""); Text(L("أفلام", "Movies")).tag("movie"); Text(L("مسلسلات", "Series")).tag("series"); Text(L("المفضلة ♥", "Favorites ♥")).tag("heart")
             }.pickerStyle(.segmented).padding(.horizontal, 16).padding(.bottom, 8)
             if all.isEmpty {
-                Text(store.signedIn ? L("مكتبتك فاضية. افتح أي عمل واضغط +", "Nothing here yet. Open a title and tap +") : L("سجّل دخولك من الإعدادات عشان تجي مكتبتك من ستريميو", "Sign in from Settings to bring your Stremio library")).foregroundStyle(Ink.dim).multilineTextAlignment(.center).padding(50)
+                Text(kind == "heart" ? L("المفضلة فاضية. اضغط على القلب داخل أي فيلم أو مسلسل", "No favorites yet. Tap the heart on any title") : store.signedIn ? L("مكتبتك فاضية. افتح أي عمل واضغط +", "Nothing here yet. Open a title and tap +") : L("سجّل دخولك من الإعدادات عشان تجي مكتبتك من ستريميو", "Sign in from Settings to bring your Stremio library")).foregroundStyle(Ink.dim).multilineTextAlignment(.center).padding(50)
             } else { Grid(items: all) }
         }
         .background(Ink.bg.ignoresSafeArea())
         .navigationTitle(L("مكتبتي", "Library"))
+        #if DEBUG
+        .onAppear { if let k = UserDefaults.standard.string(forKey: "kind") { kind = k } }
+        #endif
         .refreshable { await store.refresh() }
     }
 }

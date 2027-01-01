@@ -1,5 +1,5 @@
 #!/bin/bash
-# Opens the screens in a simulator and takes their pictures: bash look.sh pages|player
+# Opens the screens in a simulator and takes their pictures: bash look.sh pages|player|party
 mkdir -p shots
 ID=io.github.sankar0.rustemio
 U=$(xcrun simctl list devices available | grep "iPhone 17 Pro (" | head -1 | grep -oE "[0-9A-F-]{36}")
@@ -21,6 +21,15 @@ if [ "$1" = pages ]; then
   shot series 22 -lang ar -open series/tt2560140
   shot library 8 -lang ar -tab 2
   shot settings 8 -lang ar -tab 3
+  shot hearts 6 -lang ar -tab 2 -kind heart
+  shot profile 14 -lang ar -tab 3 -screen profile
+elif [ "$1" = party ]; then
+  # Two rooms' ends: this app, and Rustemio for Windows entering with the same code from elsewhere.
+  CODE=$(cat room.txt); B=https://archive.org/download/BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4
+  shot warm 25 -lang ar
+  shot party 20 -lang ar -tab 3 -screen party -room "$CODE"
+  shot watch 120 -lang ar -room "$CODE" -film $B -at 60
+  xcrun simctl terminate "$U" $ID
 else
   B=https://archive.org/download/BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4
   # An add-on whose first source is broken: the second has to play by itself.

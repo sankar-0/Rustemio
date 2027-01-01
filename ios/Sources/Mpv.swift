@@ -33,7 +33,7 @@ final class Mpv {
         defer { queue.resume() }
         guard let m = mpv_create() else { news?(.failed("mpv")); return }
         mpv_set_option(m, "wid", MPV_FORMAT_INT64, &layer)
-        var all = ["vo": "gpu-next", "gpu-api": "vulkan", "gpu-context": "moltenvk", "video-rotate": "no", "idle": "yes", "keep-open": "no", "ytdl": "no",
+        var all = ["vo": "gpu-next", "gpu-api": "vulkan", "gpu-context": "moltenvk", "video-rotate": "no", "idle": "yes", "keep-open": "no",
                    "cache": "yes", "demuxer-max-bytes": "150MiB", "demuxer-max-back-bytes": "30MiB", "demuxer-readahead-secs": "60", "network-timeout": "20",
                    "sub-font": "Geeza Pro", "sub-bold": "yes", "sub-border-size": "2.4", "sub-ass-override": "scale", "subs-fallback": "no", "sub-auto": "no"]
         #if targetEnvironment(simulator)

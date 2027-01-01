@@ -87,7 +87,13 @@ final class Prefs: ObservableObject {
     private let d = UserDefaults.standard
     @Published var lang: String { didSet { d.set(lang, forKey: "lang") } }
     @Published var arabic: Bool { didSet { d.set(arabic, forKey: "arabic") } }
-    @Published var glass: Bool { didSet { d.set(glass, forKey: "glass") } }
+    @Published var party: Bool { didSet { d.set(party, forKey: "party") } }
+    @Published var nick: String { didSet { d.set(nick, forKey: "nick") } }
+    @Published var face: Int { didSet { d.set(face, forKey: "face") } }
+    @Published var picture: String { didSet { d.set(picture, forKey: "picture") } }
+    @Published var photoStamp = 0
+    /// Never from the account's address: this name goes out to parties.
+    var shownName: String { let n = nick.trimmingCharacters(in: .whitespaces); return n.isEmpty ? L("زائر", "Guest") : n }
     @Published var anime: Bool { didSet { d.set(anime, forKey: "anime") } }
     @Published var quality: Int { didSet { d.set(quality, forKey: "quality") } }
     @Published var auto: Bool { didSet { d.set(auto, forKey: "auto") } }
@@ -96,10 +102,13 @@ final class Prefs: ObservableObject {
     @Published var subLang: String { didSet { d.set(subLang, forKey: "subLang") } }
     @Published var subSize: Double { didSet { d.set(subSize, forKey: "subSize") } }
     private init() {
-        d.register(defaults: ["lang": Locale.preferredLanguages.first?.hasPrefix("ar") == true ? "ar" : "en", "glass": true, "anime": true, "quality": 1080, "auto": true, "nextEpisode": true, "subs": true, "subLang": "ara", "subSize": 22.0])
+        d.register(defaults: ["lang": Locale.preferredLanguages.first?.hasPrefix("ar") == true ? "ar" : "en", "party": true, "anime": true, "quality": 1080, "auto": true, "nextEpisode": true, "subs": true, "subLang": "ara", "subSize": 22.0])
         let l = d.string(forKey: "lang") ?? "ar"
         d.register(defaults: ["arabic": l == "ar"])
-        lang = l; arabic = d.bool(forKey: "arabic"); glass = d.bool(forKey: "glass"); anime = d.bool(forKey: "anime"); quality = d.integer(forKey: "quality")
+        // A face of their own from the first day.
+        if d.object(forKey: "face") == nil { d.set(Int.random(in: 0..<72), forKey: "face") }
+        party = d.bool(forKey: "party"); nick = d.string(forKey: "nick") ?? ""; face = d.integer(forKey: "face"); picture = d.string(forKey: "picture") ?? ""
+        lang = l; arabic = d.bool(forKey: "arabic"); anime = d.bool(forKey: "anime"); quality = d.integer(forKey: "quality")
         auto = d.bool(forKey: "auto"); nextEpisode = d.bool(forKey: "nextEpisode"); subs = d.bool(forKey: "subs"); subLang = d.string(forKey: "subLang") ?? "ara"; subSize = d.double(forKey: "subSize")
     }
 }
@@ -114,11 +123,9 @@ enum Ink {
 }
 struct Glass<S: Shape>: ViewModifier {
     let shape: S
-    @ObservedObject private var prefs = Prefs.shared
     @ViewBuilder func body(content: Content) -> some View {
-        if prefs.glass, #available(iOS 26.0, *) { content.glassEffect(.regular.interactive(), in: shape) }
-        else if prefs.glass { content.background(.ultraThinMaterial, in: shape).overlay(shape.stroke(.white.opacity(0.14), lineWidth: 0.7)) }
-        else { content.background(Color(white: 0.16), in: shape) }
+        if #available(iOS 26.0, *) { content.glassEffect(.regular.interactive(), in: shape) }
+        else { content.background(.ultraThinMaterial, in: shape).overlay(shape.stroke(.white.opacity(0.14), lineWidth: 0.7)) }
     }
 }
 extension View {

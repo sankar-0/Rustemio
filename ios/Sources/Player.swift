@@ -27,12 +27,14 @@ struct Track: Identifiable {
     /// A source that the user has picked is never changed for another.
     private var own = false
     private var saved = 0.0
+    private var heardAt = 0.0, starved = false, seeking = false
     private var choosing: Task<Void, Never>?
     private var guardian: Task<Void, Never>?
     private var fetching: Task<Void, Never>?
 
     init(_ p: Stage.Play) {
         play = p
+        Party.shared.player = self
         mpv.news = { [weak self] n in MainActor.assumeIsolated { self?.heard(n) } }
     }
     func begin(_ l: MetalLayer) {
@@ -42,7 +44,19 @@ struct Track: Identifiable {
     }
     private func open() {
         error = ""; shown = false; waiting = true; at = 0; all = 0; ahead = 0; tried = []; found = Found(); subs = []; sub = ""
-        choosing?.cancel(); own = play.source != nil
+        choosing?.cancel(); own = play.source != nil; starved = false; seeking = false
+        // Opened from a room there is only a number: the rest comes from the add-ons.
+        if play.item.type == "series", play.episodes.isEmpty {
+            let want = play
+            Task {
+                let d = DetailModel(want.item); await d.load()
+                guard play.id == want.id, let e = d.episodes.first(where: { $0.id == want.video }) else { return }
+                play.episodes = d.episodes; play.label = e.label; play.item = d.item; play.item.name = want.item.name
+            }
+        } else if play.item.poster.isEmpty {
+            let want = play
+            Task { let d = DetailModel(want.item); await d.load(); if play.id == want.id { play.item = d.item; play.item.name = want.item.name } }
+        }
         if let s = play.source { start(s) }
         choosing = Task {
             // The wanted quality starts the moment it is found; anything else waits a little for it.
@@ -50,6 +64,11 @@ struct Track: Identifiable {
             for await f in Sources.find(play.item.type, play.video) {
                 if Task.isCancelled { return }
                 found = f
+                // In a room the same file as the others have comes first.
+                if !own, tried.isEmpty, let s = Party.shared.share(play), !s.hash.isEmpty || !s.name.isEmpty {
+                    if let b = f.list.first(where: s.fits) { start(b); continue }
+                    if Date().timeIntervalSince(begun) < 5 { continue }
+                }
                 if !own, tried.isEmpty, let b = f.list.first, b.score >= 100 || Date().timeIntervalSince(begun) > 2.5 { start(b) }
             }
             if Task.isCancelled { return }
@@ -62,7 +81,7 @@ struct Track: Identifiable {
         print("source", s.url)
         #endif
         source = s; tried.insert(s.url); error = ""; shown = false; waiting = true; saved = Date().timeIntervalSince1970
-        var place = from ?? Store.shared.place(play.item.id, play.video)
+        var place = from ?? Party.shared.from(play) ?? Store.shared.place(play.item.id, play.video)
         #if DEBUG
         if UserDefaults.standard.double(forKey: "at") > 0 { place = UserDefaults.standard.double(forKey: "at") }
         #endif
@@ -88,14 +107,16 @@ struct Track: Identifiable {
     private func heard(_ n: Mpv.News) {
         switch n {
         case .number("time-pos", let v):
-            at = v
+            at = v; heardAt = Party.now
             if !shown { shown = true; waiting = false; guardian?.cancel() }
             if Date().timeIntervalSince1970 - saved > 30 { keep() }
         case .number("duration", let v): all = v
         case .number("demuxer-cache-time", let v): ahead = v
         case .number: break
         case .flag("pause", let v): paused = v; UIApplication.shared.isIdleTimerDisabled = !v
-        case .flag(_, let v): if shown { waiting = v }
+        case .flag(let n, let v):
+            if n == "seeking" { seeking = v } else { starved = v }
+            if shown { waiting = starved || seeking }
         case .tracks(let s):
             tracks = J(data: Data(s.utf8)).a.map { Track(id: $0["id"].i, kind: $0["type"].s, title: $0["title"].s, lang: $0["lang"].s, on: $0["selected"].b, external: $0["external"].b) }
         case .loaded: pickSub()
@@ -118,22 +139,27 @@ struct Track: Identifiable {
         mpv.set(kind == "sub" ? "sid" : "aid", t.map { "\($0.id)" } ?? "no")
     }
     func shift(_ d: Double) { delay = ((delay + d) * 10).rounded() / 10; mpv.set("sub-delay", "\(delay)") }
-    func pace(_ v: Double) { speed = v; mpv.set("speed", "\(v)") }
-    func toggle() { mpv.set("pause", paused ? "no" : "yes") }
-    func seek(to t: Double) { at = t; mpv.run("seek", "\(t)", "absolute") }
-    func jump(_ d: Double) { guard shown else { return }; at = max(0, min(all, at + d)); mpv.run("seek", "\(d)", "relative") }
+    func pace(_ v: Double) { guard Party.shared.change({ $0.speed = v }) else { return }; speed = v; mpv.set("speed", "\(v)") }
+    func toggle() { if Party.shared.pause() { return }; mpv.set("pause", paused ? "no" : "yes") }
+    func seek(to t: Double) { if Party.shared.change({ $0.pos = t }) { leap(to: t) } }
+    func jump(_ d: Double) { guard shown else { return }; seek(to: max(0, min(all, place + d))) }
+    /// Without telling the room.
+    func leap(to t: Double) { at = t; heardAt = Party.now; seeking = true; waiting = true; mpv.run("seek", "\(t)", "absolute") }
+    /// Where the film is now: its time comes a few times in a second only.
+    var place: Double { at + (paused || waiting || !shown ? 0 : min(0.5, Party.now - heardAt) * speed) }
 
     var following: Episode? {
         guard let k = play.episodes.firstIndex(where: { $0.id == play.video }), play.episodes.indices.contains(k + 1) else { return nil }
         let e = play.episodes[k + 1]
         return e.season == 0 || (e.date.map { $0 > Date() } ?? false) ? nil : e
     }
-    func go(_ e: Episode) { keep(); source = nil; play = Stage.Play(item: play.item, video: e.id, label: e.label, episodes: play.episodes); open() }
+    func go(_ e: Episode) { change(Stage.Play(item: play.item, video: e.id, label: e.label, episodes: play.episodes)) }
+    func change(_ p: Stage.Play) { keep(); mpv.run("stop"); source = nil; play = p; open() }
     func keep(at t: Double? = nil) {
         saved = Date().timeIntervalSince1970
         if shown { Store.shared.watched(play.item, video: play.video, at: t ?? at, of: all, next: following?.id) }
     }
-    func close() { keep(); choosing?.cancel(); guardian?.cancel(); fetching?.cancel(); mpv.close(); UIApplication.shared.isIdleTimerDisabled = false }
+    func close() { keep(); if Party.shared.player === self { Party.shared.player = nil }; choosing?.cancel(); guardian?.cancel(); fetching?.cancel(); mpv.close(); UIApplication.shared.isIdleTimerDisabled = false }
 }
 
 private struct Surface: UIViewRepresentable {
@@ -171,6 +197,8 @@ struct PlayerView: View {
     @State private var drag: Double?
     @State private var flash = 0
     @State private var sources = false
+    @State private var room = false
+    @ObservedObject private var party = Party.shared
     private let clock = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
     init(play: Stage.Play) { _m = StateObject(wrappedValue: PlayerModel(play)) }
 
@@ -191,10 +219,13 @@ struct PlayerView: View {
                     Image(systemName: flash > 0 ? "goforward.10" : "gobackward.10").font(.system(size: 40, weight: .bold)).position(x: g.size.width * (flash > 0 ? 0.8 : 0.2), y: g.size.height / 2).allowsHitTesting(false)
                 }
                 if !m.error.isEmpty { trouble } else if m.waiting { ProgressView().controlSize(.large).tint(.white).allowsHitTesting(false) }
+                if let w = waits { w }
                 if bars || !m.error.isEmpty { controls.transition(.opacity) }
             }
         }
         .ignoresSafeArea()
+        .overlay(alignment: .top) { PartyNote() }
+        .overlay(alignment: .bottomLeading) { said }
         .environment(\.layoutDirection, .leftToRight)
         .statusBarHidden().persistentSystemOverlays(.hidden)
         .onAppear {
@@ -202,12 +233,25 @@ struct PlayerView: View {
             AppDelegate.orient(.landscape)
         }
         .onDisappear { m.close(); AppDelegate.orient(.portrait); try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
-        .onReceive(clock) { _ in if bars, m.shown, !m.paused, drag == nil, !sources, Date().timeIntervalSince(touched) > 4 { withAnimation(.easeIn(duration: 0.3)) { bars = false } } }
+        .onReceive(clock) { _ in if bars, m.shown, !m.paused, drag == nil, !sources, !room, Date().timeIntervalSince(touched) > 4 { withAnimation(.easeIn(duration: 0.3)) { bars = false } } }
         .onChange(of: phase) { p in
             // There is nothing to draw on behind other apps.
             if p == .background { m.keep(); m.mpv.set("pause", "yes"); m.mpv.set("vid", "no") } else if p == .active { m.mpv.set("vid", "auto") }
         }
+        .sheet(isPresented: $room, onDismiss: { party.read() }) { NavigationStack { PartyView().toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("إغلاق", "Close")) { room = false } } } }.environment(\.layoutDirection, prefs.lang == "ar" ? .rightToLeft : .leftToRight) }
         .sheet(isPresented: $sources) { SourcesSheet(type: m.play.item.type, video: m.play.video) { m.choose($0) }.environment(\.layoutDirection, prefs.lang == "ar" ? .rightToLeft : .leftToRight) }
+    }
+    /// Who the room waits for.
+    private var waits: AnyView? {
+        guard party.on, m.shown, !m.waiting, let r = party.room, r.st.play, !r.opener, !r.waits.isEmpty else { return nil }
+        return AnyView(VStack(spacing: 12) {
+            Text(L("ننتظر ", "Waiting for ") + r.waits.joined(separator: L("، ", ", "))).font(.headline)
+            Button { party.goOn() } label: { Text(L("كمّل بدون انتظار", "Go on without them")).font(.subheadline.weight(.bold)).padding(.horizontal, 18).padding(.vertical, 10).glass(Capsule()) }
+        }.padding(.top, 190))
+    }
+    /// The last words of the others, for a few seconds.
+    @ViewBuilder private var said: some View {
+        if let r = party.room, let c = r.chat.last, c.by != r.me, Party.now - c.at < 8 { Text(c.name + ": " + c.text).font(.subheadline.weight(.semibold)).lineLimit(3).padding(.horizontal, 16).padding(.vertical, 10).glass(RoundedRectangle(cornerRadius: 18)).padding(.leading, 54).padding(.bottom, 84).allowsHitTesting(false) }
     }
     private var trouble: some View {
         VStack(spacing: 16) {
@@ -230,6 +274,7 @@ struct PlayerView: View {
                     Text([m.play.label, m.source.map { $0.res == 2160 ? "4K" : $0.res > 0 ? "\($0.res)p" : "" } ?? "", m.source?.addon ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
                 }
                 Spacer()
+                if prefs.party { icon("person.2.fill", L("نتابع سوا", "Watch together")) { room = true }.overlay(alignment: .topTrailing) { if let n = party.room?.unread, n > 0 { Text("\(n)").font(.caption2.bold()).padding(5).background(.red, in: Circle()) } } }
                 subMenu; audioMenu; speedMenu
                 icon("list.bullet", L("المصادر", "Sources")) { sources = true }
             }
@@ -243,14 +288,14 @@ struct PlayerView: View {
             }
             Spacer()
             HStack(spacing: 14) {
-                Text(time(drag ?? m.at)); bar; Text(time(m.all))
+                Text(Self.time(drag ?? m.at)); bar; Text(Self.time(m.all))
                 if let e = m.following { Button { m.go(e) } label: { Label(L("التالية", "Next"), systemImage: "forward.end.fill").padding(.horizontal, 15).padding(.vertical, 10).glass(Capsule()) } }
             }.font(.subheadline.weight(.bold).monospacedDigit())
         }
         .foregroundStyle(.white).padding(.horizontal, 54).padding(.vertical, 22)
         .background(LinearGradient(colors: [.black.opacity(0.6), .clear, .clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom).allowsHitTesting(false))
     }
-    private func time(_ t: Double) -> String { let s = Int(max(0, t)); return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60) }
+    static func time(_ t: Double) -> String { let s = Int(max(0, t)); return s >= 3600 ? String(format: "%d:%02d:%02d", s / 3600, s / 60 % 60, s % 60) : String(format: "%d:%02d", s / 60, s % 60) }
     private var bar: some View {
         GeometryReader { g in
             let w = g.size.width, part = { (v: Double) in m.all > 0 ? w * min(1, max(0, v / m.all)) : 0 }, x = part(drag ?? m.at)

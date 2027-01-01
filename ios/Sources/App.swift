@@ -19,17 +19,18 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     @StateObject private var prefs = Prefs.shared
     @StateObject private var store = Store.shared
     @StateObject private var stage = Stage.shared
+    @StateObject private var hearts = Hearts.shared
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
         WindowGroup {
             Root()
-                .environmentObject(prefs).environmentObject(store).environmentObject(stage)
+                .environmentObject(prefs).environmentObject(store).environmentObject(stage).environmentObject(hearts)
                 .environment(\.layoutDirection, prefs.lang == "ar" ? .rightToLeft : .leftToRight)
                 .environment(\.locale, Locale(identifier: prefs.lang))
                 .preferredColorScheme(.dark).tint(.white)
                 .id(prefs.lang)
         }
-        .onChange(of: phase) { p in if p == .active { Task { await store.refresh() } } }
+        .onChange(of: phase) { p in if p == .active { Party.shared.wake(); Task { await store.refresh() } } }
     }
 }
 
@@ -56,8 +57,15 @@ struct Root: View {
             NavigationStack(path: $path) { HomeView().goes() }.tabItem { Label(L("الرئيسية", "Home"), systemImage: "house.fill") }.tag(0)
             NavigationStack { SearchView().goes() }.tabItem { Label(L("بحث", "Search"), systemImage: "magnifyingglass") }.tag(1)
             NavigationStack { LibraryView().goes() }.tabItem { Label(L("مكتبتي", "Library"), systemImage: "books.vertical.fill") }.tag(2)
-            NavigationStack { SettingsView() }.tabItem { Label(L("الإعدادات", "Settings"), systemImage: "gearshape.fill") }.tag(3)
+            NavigationStack {
+                #if DEBUG
+                if UserDefaults.standard.string(forKey: "screen") == "profile" { ProfileView() } else if UserDefaults.standard.string(forKey: "screen") == "party" { PartyView() } else { SettingsView() }
+                #else
+                SettingsView()
+                #endif
+            }.tabItem { Label(L("الإعدادات", "Settings"), systemImage: "gearshape.fill") }.tag(3)
         }
+        .overlay(alignment: .top) { PartyNote() }
         .fullScreenCover(item: $stage.play) { PlayerView(play: $0) }
         #if DEBUG
         .task {
@@ -80,6 +88,7 @@ extension View {
             guard let p = UserDefaults.standard.string(forKey: k)?.split(separator: "/"), p.count == 2 else { return nil }
             return Item(id: String(p[1]), type: String(p[0]), name: String(p[1]))
         }
+        if let c = UserDefaults.standard.string(forKey: "room") { Party.shared.start(c == "new" ? nil : c) }
         if let i = item("open") { open(i) }
         if let i = item("play") { Stage.shared.play = Stage.Play(item: i, video: i.id, label: "") }
         if let u = UserDefaults.standard.string(forKey: "film") {

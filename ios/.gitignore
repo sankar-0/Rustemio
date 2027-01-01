@@ -7,3 +7,4 @@ shots/
 *.log
 addon/
 Resources/cacert.pem
+Resources/avatars.json

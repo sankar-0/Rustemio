@@ -6,6 +6,7 @@ struct SettingsView: View {
     private static let langs = ["ara", "eng", "fre", "ger", "spa", "ita", "tur", "jpn", "kor", "hin", "urd", "ind"]
     var body: some View {
         List {
+            Section { NavigationLink { ProfileView() } label: { HStack(spacing: 14) { MyAvatar(size: 58); VStack(alignment: .leading, spacing: 3) { Text(prefs.shownName).font(.title3.weight(.heavy)); Text(L("غيّر الاسم والصورة", "Change name and picture")).font(.caption).foregroundStyle(Ink.dim) } } } }.listRowBackground(Ink.card)
             Section(L("حساب ستريميو", "Stremio account")) {
                 if store.signedIn {
                     Label(store.email.isEmpty ? L("مسجل دخولك", "Signed in") : store.email, systemImage: "person.crop.circle.fill")
@@ -15,8 +16,8 @@ struct SettingsView: View {
             Section(L("الواجهة", "Interface")) {
                 Picker(L("اللغة", "Language"), selection: $prefs.lang) { Text("العربية").tag("ar"); Text("English").tag("en") }
                 Toggle(L("أسماء وبوسترات عربية", "Arabic names and posters"), isOn: $prefs.arabic)
-                Toggle(L("لكود قلاس", "Liquid glass"), isOn: $prefs.glass)
                 Toggle(L("صفوف الأنمي", "Anime rows"), isOn: $prefs.anime)
+                Toggle(L("المشاهدة المشتركة", "Watch together"), isOn: $prefs.party).onChange(of: prefs.party) { on in if !on { Party.shared.leave() } }
             }.listRowBackground(Ink.card)
             Section(L("التشغيل", "Playback")) {
                 Picker(L("الجودة المفضلة", "Preferred quality"), selection: $prefs.quality) { Text("4K").tag(2160); Text("1080p").tag(1080); Text("720p").tag(720); Text("480p").tag(480) }
