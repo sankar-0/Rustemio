@@ -1,0 +1,156 @@
+import SwiftUI
+import Security
+
+/// JSON that is read without a type for every answer: what is missing is simply empty.
+struct J {
+    let v: Any?
+    init(_ v: Any?) { self.v = v is NSNull ? nil : v }
+    init(data: Data) { self.init(try? JSONSerialization.jsonObject(with: data, options: [.fragmentsAllowed])) }
+    subscript(k: String) -> J { J((v as? [String: Any])?[k]) }
+    subscript(i: Int) -> J { let l = v as? [Any] ?? []; return J(l.indices.contains(i) ? l[i] : nil) }
+    var s: String { (v as? String) ?? (v as? NSNumber)?.stringValue ?? "" }
+    var d: Double { (v as? NSNumber)?.doubleValue ?? Double((v as? String) ?? "") ?? 0 }
+    var i: Int { Int(exactly: d.rounded()) ?? 0 }
+    var b: Bool { (v as? NSNumber)?.boolValue ?? false }
+    var a: [J] { (v as? [Any] ?? []).map { J($0) } }
+    var dict: [String: Any] { v as? [String: Any] ?? [:] }
+    var exists: Bool { v != nil }
+}
+
+enum Net {
+    static let session: URLSession = {
+        let c = URLSessionConfiguration.default
+        c.urlCache = URLCache(memoryCapacity: 24 << 20, diskCapacity: 300 << 20)
+        c.timeoutIntervalForRequest = 15
+        c.httpMaximumConnectionsPerHost = 8
+        c.httpAdditionalHeaders = ["User-Agent": "Mozilla/5.0 (iPhone; CPU iPhone OS 18_0 like Mac OS X) Rustemio/0.1"]
+        return URLSession(configuration: c)
+    }()
+    static func get(_ url: String, timeout: TimeInterval = 15, fresh: Bool = false) async -> J? {
+        guard let u = URL(string: url) else { return nil }
+        var r = URLRequest(url: u, timeoutInterval: timeout)
+        if fresh { r.cachePolicy = .reloadIgnoringLocalCacheData }
+        guard let (d, a) = try? await session.data(for: r), (200..<300).contains((a as? HTTPURLResponse)?.statusCode ?? 0) else { return nil }
+        let j = J(data: d)
+        return j.exists ? j : nil
+    }
+    static func text(_ url: String) async -> String? {
+        guard let u = URL(string: url), let (d, a) = try? await session.data(from: u), (a as? HTTPURLResponse)?.statusCode == 200 else { return nil }
+        return String(decoding: d, as: UTF8.self)
+    }
+    static func post(_ url: String, _ body: Any) async -> J? {
+        guard let u = URL(string: url), let b = try? JSONSerialization.data(withJSONObject: body) else { return nil }
+        var r = URLRequest(url: u, timeoutInterval: 20)
+        r.httpMethod = "POST"; r.httpBody = b
+        r.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        guard let (d, a) = try? await session.data(for: r), (200..<300).contains((a as? HTTPURLResponse)?.statusCode ?? 0) else { return nil }
+        return J(data: d)
+    }
+    private static let plain = CharacterSet(charactersIn: "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_.!~*'()")
+    static func enc(_ s: String) -> String { s.addingPercentEncoding(withAllowedCharacters: plain) ?? s }
+}
+
+/// The sign-in lives in the system's keychain and nowhere else.
+enum Keychain {
+    private static let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "rustemio", kSecAttrAccount as String: "stremio"]
+    static func read() -> String? {
+        var q = base; q[kSecReturnData as String] = true
+        var out: AnyObject?
+        guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
+        return String(data: d, encoding: .utf8)
+    }
+    static func write(_ s: String?) {
+        SecItemDelete(base as CFDictionary)
+        guard let s else { return }
+        var q = base
+        q[kSecValueData as String] = Data(s.utf8)
+        q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
+        SecItemAdd(q as CFDictionary, nil)
+    }
+}
+
+enum Files {
+    static func url(_ name: String, cache: Bool = false) -> URL {
+        let dir = FileManager.default.urls(for: cache ? .cachesDirectory : .applicationSupportDirectory, in: .userDomainMask)[0]
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        return dir.appendingPathComponent(name)
+    }
+    static func age(_ u: URL) -> TimeInterval {
+        guard let d = (try? FileManager.default.attributesOfItem(atPath: u.path))?[.modificationDate] as? Date else { return .infinity }
+        return Date().timeIntervalSince(d)
+    }
+}
+
+/// What the user has set.
+final class Prefs: ObservableObject {
+    static let shared = Prefs()
+    private let d = UserDefaults.standard
+    @Published var lang: String { didSet { d.set(lang, forKey: "lang") } }
+    @Published var arabic: Bool { didSet { d.set(arabic, forKey: "arabic") } }
+    @Published var glass: Bool { didSet { d.set(glass, forKey: "glass") } }
+    @Published var anime: Bool { didSet { d.set(anime, forKey: "anime") } }
+    @Published var quality: Int { didSet { d.set(quality, forKey: "quality") } }
+    @Published var auto: Bool { didSet { d.set(auto, forKey: "auto") } }
+    @Published var nextEpisode: Bool { didSet { d.set(nextEpisode, forKey: "nextEpisode") } }
+    @Published var subs: Bool { didSet { d.set(subs, forKey: "subs") } }
+    @Published var subLang: String { didSet { d.set(subLang, forKey: "subLang") } }
+    @Published var subSize: Double { didSet { d.set(subSize, forKey: "subSize") } }
+    private init() {
+        d.register(defaults: ["lang": Locale.preferredLanguages.first?.hasPrefix("ar") == true ? "ar" : "en", "glass": true, "anime": true, "quality": 1080, "auto": true, "nextEpisode": true, "subs": true, "subLang": "ara", "subSize": 22.0])
+        let l = d.string(forKey: "lang") ?? "ar"
+        d.register(defaults: ["arabic": l == "ar"])
+        lang = l; arabic = d.bool(forKey: "arabic"); glass = d.bool(forKey: "glass"); anime = d.bool(forKey: "anime"); quality = d.integer(forKey: "quality")
+        auto = d.bool(forKey: "auto"); nextEpisode = d.bool(forKey: "nextEpisode"); subs = d.bool(forKey: "subs"); subLang = d.string(forKey: "subLang") ?? "ara"; subSize = d.double(forKey: "subSize")
+    }
+}
+func L(_ ar: String, _ en: String) -> String { Prefs.shared.lang == "ar" ? ar : en }
+
+// ---------------------------------------------------------------- looks
+
+enum Ink {
+    static let bg = Color(red: 0.027, green: 0.031, blue: 0.043)
+    static let card = Color.white.opacity(0.07)
+    static let dim = Color.white.opacity(0.6)
+}
+struct Glass<S: Shape>: ViewModifier {
+    let shape: S
+    @ObservedObject private var prefs = Prefs.shared
+    @ViewBuilder func body(content: Content) -> some View {
+        if prefs.glass, #available(iOS 26.0, *) { content.glassEffect(.regular.interactive(), in: shape) }
+        else if prefs.glass { content.background(.ultraThinMaterial, in: shape).overlay(shape.stroke(.white.opacity(0.14), lineWidth: 0.7)) }
+        else { content.background(Color(white: 0.16), in: shape) }
+    }
+}
+extension View {
+    func glass<S: Shape>(_ s: S) -> some View { modifier(Glass(shape: s)) }
+}
+
+/// A picture from the net, made no larger than it is shown and kept in memory.
+struct Pic: View {
+    let url: String
+    var width: CGFloat = 400
+    @State private var image: UIImage?
+    private static let kept: NSCache<NSString, UIImage> = { let c = NSCache<NSString, UIImage>(); c.totalCostLimit = 120 << 20; return c }()
+    private var key: NSString { "\(Int(width))|\(url)" as NSString }
+    var body: some View {
+        ZStack {
+            Color.white.opacity(0.05)
+            if let i = image ?? Self.kept.object(forKey: key) { Image(uiImage: i).resizable().scaledToFill().transition(.opacity) }
+        }
+        .task(id: url) { await load() }
+    }
+    private func load() async {
+        if let i = Self.kept.object(forKey: key) { image = i; return }
+        image = nil
+        guard !url.isEmpty, let u = URL(string: url), let (d, _) = try? await Net.session.data(from: u) else { return }
+        let px = width * UIScreen.main.scale
+        let made = await Task.detached(priority: .userInitiated) { () -> UIImage? in
+            guard let s = CGImageSourceCreateWithData(d as CFData, [kCGImageSourceShouldCache: false] as CFDictionary),
+                  let c = CGImageSourceCreateThumbnailAtIndex(s, 0, [kCGImageSourceCreateThumbnailFromImageAlways: true, kCGImageSourceCreateThumbnailWithTransform: true, kCGImageSourceShouldCacheImmediately: true, kCGImageSourceThumbnailMaxPixelSize: px * 1.5] as CFDictionary) else { return nil }
+            return UIImage(cgImage: c)
+        }.value
+        guard !Task.isCancelled, let made else { return }
+        Self.kept.setObject(made, forKey: key, cost: Int(made.size.width * made.size.height * 4))
+        withAnimation(.easeOut(duration: 0.2)) { image = made }
+    }
+}

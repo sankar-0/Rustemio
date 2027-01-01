@@ -1,0 +1,42 @@
+name: Rustemio
+options:
+  bundleIdPrefix: io.github.sankar0
+  deploymentTarget: { iOS: "16.0" }
+packages:
+  MPVKit: { url: https://github.com/mpvkit/MPVKit.git, exactVersion: 1.1.1 }
+targets:
+  Rustemio:
+    type: application
+    platform: iOS
+    sources: [Sources, Resources]
+    dependencies:
+      - { package: MPVKit, product: MPVKit }
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.sankar0.rustemio
+        MARKETING_VERSION: "0.1.0"
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_BITCODE: "NO"
+        GENERATE_INFOPLIST_FILE: "NO"
+    info:
+      path: Info.plist
+      properties:
+        CFBundleDisplayName: Rustemio
+        CFBundleShortVersionString: $(MARKETING_VERSION)
+        CFBundleVersion: $(CURRENT_PROJECT_VERSION)
+        CFBundleDevelopmentRegion: ar
+        CFBundleLocalizations: [ar, en]
+        UILaunchScreen: { UIColorName: Launch }
+        UIUserInterfaceStyle: Dark
+        UIBackgroundModes: [audio]
+        # Add-ons and their links are often plain http.
+        NSAppTransportSecurity: { NSAllowsArbitraryLoads: true }
+        UISupportedInterfaceOrientations: [UIInterfaceOrientationPortrait, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+        UISupportedInterfaceOrientations~ipad: [UIInterfaceOrientationPortrait, UIInterfaceOrientationPortraitUpsideDown, UIInterfaceOrientationLandscapeLeft, UIInterfaceOrientationLandscapeRight]
+schemes:
+  Rustemio:
+    build: { targets: { Rustemio: all } }
+    run: { config: Debug }

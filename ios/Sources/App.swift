@@ -1,0 +1,87 @@
+import SwiftUI
+import AVFoundation
+
+final class AppDelegate: NSObject, UIApplicationDelegate {
+    /// Films lie down, the rest stands.
+    static var turn: UIInterfaceOrientationMask = UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait
+    func application(_ a: UIApplication, supportedInterfaceOrientationsFor w: UIWindow?) -> UIInterfaceOrientationMask { Self.turn }
+    @MainActor static func orient(_ m: UIInterfaceOrientationMask) {
+        guard UIDevice.current.userInterfaceIdiom != .pad else { return }
+        turn = m
+        guard let s = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).first else { return }
+        for w in s.windows { w.rootViewController?.setNeedsUpdateOfSupportedInterfaceOrientations() }
+        s.requestGeometryUpdate(.iOS(interfaceOrientations: m)) { _ in }
+    }
+}
+
+@main struct RustemioApp: App {
+    @UIApplicationDelegateAdaptor(AppDelegate.self) private var delegate
+    @StateObject private var prefs = Prefs.shared
+    @StateObject private var store = Store.shared
+    @StateObject private var stage = Stage.shared
+    @Environment(\.scenePhase) private var phase
+    var body: some Scene {
+        WindowGroup {
+            Root()
+                .environmentObject(prefs).environmentObject(store).environmentObject(stage)
+                .environment(\.layoutDirection, prefs.lang == "ar" ? .rightToLeft : .leftToRight)
+                .environment(\.locale, Locale(identifier: prefs.lang))
+                .preferredColorScheme(.dark).tint(.white)
+                .id(prefs.lang)
+        }
+        .onChange(of: phase) { p in if p == .active { Task { await store.refresh() } } }
+    }
+}
+
+/// What is asked to be played. The player covers everything else.
+@MainActor final class Stage: ObservableObject {
+    static let shared = Stage()
+    struct Play: Identifiable { let id = UUID(); let item: Item; let video: String; let label: String; var episodes: [Episode] = []; var source: Source? }
+    @Published var play: Play?
+}
+
+struct Root: View {
+    @EnvironmentObject var stage: Stage
+    @State private var tab = Root.start
+    @State private var path: [Item] = []
+    private static var start: Int {
+        #if DEBUG
+        return UserDefaults.standard.integer(forKey: "tab")
+        #else
+        return 0
+        #endif
+    }
+    var body: some View {
+        TabView(selection: $tab) {
+            NavigationStack(path: $path) { HomeView().goes() }.tabItem { Label(L("الرئيسية", "Home"), systemImage: "house.fill") }.tag(0)
+            NavigationStack { SearchView().goes() }.tabItem { Label(L("بحث", "Search"), systemImage: "magnifyingglass") }.tag(1)
+            NavigationStack { LibraryView().goes() }.tabItem { Label(L("مكتبتي", "Library"), systemImage: "books.vertical.fill") }.tag(2)
+            NavigationStack { SettingsView() }.tabItem { Label(L("الإعدادات", "Settings"), systemImage: "gearshape.fill") }.tag(3)
+        }
+        .fullScreenCover(item: $stage.play) { PlayerView(play: $0) }
+        #if DEBUG
+        .task { Probe.run { path = [$0] } }
+        #endif
+    }
+}
+extension View {
+    func goes() -> some View { navigationDestination(for: Item.self) { DetailView(item: $0) } }
+}
+
+#if DEBUG
+/// For the checks that run on GitHub: opens a screen by itself.
+@MainActor enum Probe {
+    static func run(_ open: (Item) -> Void) {
+        func item(_ k: String) -> Item? {
+            guard let p = UserDefaults.standard.string(forKey: k)?.split(separator: "/"), p.count == 2 else { return nil }
+            return Item(id: String(p[1]), type: String(p[0]), name: String(p[1]))
+        }
+        if let i = item("open") { open(i) }
+        if let i = item("play") { Stage.shared.play = Stage.Play(item: i, video: i.id, label: "") }
+        if let u = UserDefaults.standard.string(forKey: "film") {
+            let i = Item(id: "tt0063350", type: "movie", name: "Night of the Living Dead")
+            Stage.shared.play = Stage.Play(item: i, video: i.id, label: "", source: Source(J(["url": u, "name": "Test 1080p"]), addon: "Test"))
+        }
+    }
+}
+#endif
