@@ -17,8 +17,10 @@ jobs:
       - name: Try a free film
         run: bash ios/engine/try.sh
   # Everything the file needs in one job, so that a machine is waited for once.
+  # Several kinds of machine are asked for, as one kind is often not to be had; whichever comes first has the file.
   ipa:
-    runs-on: macos-26
+    strategy: { fail-fast: false, matrix: { on: [macos-26, macos-15, macos-15-intel] } }
+    runs-on: ${{ matrix.on }}
     timeout-minutes: 45
     defaults: { run: { working-directory: ios } }
     steps:
@@ -26,10 +28,11 @@ jobs:
       - uses: actions/cache@v4
         id: kept
         with: { path: "~/.cargo/registry\nios/engine/target", key: "engine-${{ hashFiles('ios/engine/**', 'ios/engine.sh') }}", restore-keys: engine- }
+      - run: X=$(ls -d /Applications/Xcode_26*.app | grep -viE "beta|_rc" | sort -V | tail -1) && sudo xcode-select -s "$X" && xcodebuild -version
       - if: steps.kept.outputs.cache-hit != 'true'
         run: bash engine.sh
       - uses: actions/upload-artifact@v4
-        with: { name: engine, path: "ios/engine/target/*/release/libengine.a", if-no-files-found: error }
+        with: { name: "engine-${{ matrix.on }}", path: "ios/engine/target/*/release/libengine.a", if-no-files-found: error }
       - uses: actions/cache@v4
         with: { path: ios/build/SourcePackages, key: "packages-${{ hashFiles('ios/project.yml') }}", restore-keys: packages- }
       - run: which xcodegen || brew install xcodegen
@@ -45,9 +48,10 @@ jobs:
           lipo -info Payload/Rustemio.app/Rustemio && plutil -p Payload/Rustemio.app/Info.plist && ls -la Payload/Rustemio.app
           zip -qry Rustemio.ipa Payload && ls -la Rustemio.ipa
       - uses: actions/upload-artifact@v4
-        with: { name: ipa, path: ios/Rustemio.ipa, if-no-files-found: error }
+        with: { name: "ipa-${{ matrix.on }}", path: ios/Rustemio.ipa, if-no-files-found: error }
   look:
     needs: ipa
+    if: ${{ !cancelled() }}
     strategy: { fail-fast: false, matrix: { part: [pages, player, party, torrent] } }
     runs-on: macos-26
     timeout-minutes: 60
@@ -55,7 +59,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - uses: actions/download-artifact@v5
-        with: { name: engine, path: ios/engine/target }
+        with: { pattern: "engine-*", merge-multiple: true, path: ios/engine/target }
       - run: which xcodegen || brew install xcodegen
       - run: node ../tools/ios-avatars.js && cp /etc/ssl/cert.pem Resources/cacert.pem && xcodegen
       - name: Build
