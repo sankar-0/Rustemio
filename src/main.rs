@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-mod about; mod ai; mod app; mod ar; mod design; mod env; mod extra; mod fit; mod gfx; mod glass; mod icons; mod img; mod index; mod lang; mod links; mod logos; mod model; mod mpv; mod pages; mod party; mod player; mod race; mod reader; mod relay; mod search; mod server; mod skip; mod studio; mod subs; mod update; mod views;
+mod about; mod addons; mod ai; mod app; mod ar; mod css; mod design; mod discord; mod env; mod extra; mod fit; mod friends; mod gfx; mod glass; mod icons; mod img; mod index; mod lang; mod links; mod logos; mod mdblist; mod model; mod motion;
+mod avatars; mod mpv; mod pages; mod party; mod player; mod race; mod reader; mod relay; mod search; mod server; mod skip; mod studio; mod subs; mod update; mod views; mod webparty;
 
 use app::*;
 use std::{cell::RefCell, sync::atomic::Ordering, time::{Duration, Instant}};
@@ -22,6 +23,8 @@ pub fn open_url(u: &str) {
     if u.starts_with("http://") || u.starts_with("https://") { unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(u), None, None, SW_SHOWNORMAL); } }
 }
 pub fn open_folder(p: &std::path::Path) { unsafe { ShellExecuteW(None, w!("open"), &HSTRING::from(p.as_os_str()), None, None, SW_SHOWNORMAL); } }
+/// A text file, in an editor: what is set for .css may be a browser, or nothing.
+pub fn open_text(p: &std::path::Path) { unsafe { ShellExecuteW(None, w!("open"), w!("notepad.exe"), &HSTRING::from(format!("\"{}\"", p.display())), None, SW_SHOWNORMAL); } }
 pub fn on_top(a: &App) {
     let z = if a.cfg.on_top { HWND_TOPMOST } else { HWND_NOTOPMOST };
     unsafe { let _ = SetWindowPos(a.hwnd, Some(z), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
@@ -108,7 +111,9 @@ pub fn toggle_fullscreen(a: &mut App) {
 
 /// Applies queued input, advances state and draws if anything changed. Returns whether to keep animating.
 fn pump() -> bool {
-    APP.with(|slot| {
+    static PERF: std::sync::LazyLock<bool> = std::sync::LazyLock::new(|| std::env::var_os("RUSTEMIO_PERF").is_some());
+    let at = Instant::now();
+    let busy = APP.with(|slot| {
         let Ok(mut slot) = slot.try_borrow_mut() else { return false };
         let Some(a) = slot.as_mut() else { return false };
         let k = 1. / a.g.scale;
@@ -141,7 +146,9 @@ fn pump() -> bool {
         let visible = unsafe { !IsIconic(a.hwnd).as_bool() };
         if visible && (a.dirty || a.animating) && let Err(e) = a.draw() { eprintln!("draw: {e}"); a.animating = false; }
         visible && (a.animating || a.dirty)
-    })
+    });
+    if *PERF && at.elapsed().as_millis() > 16 { eprintln!("ui frame {} ms", at.elapsed().as_millis()); }
+    busy
 }
 
 extern "system" fn wndproc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
@@ -273,7 +280,7 @@ fn main() -> Result<()> {
     // The player may wait for the window that has just gone, for ever. Without this the app stayed on unseen, and kept
     // its files from being replaced by an update.
     std::thread::spawn(|| { std::thread::sleep(Duration::from_secs(4)); eprintln!("ended the hard way"); end() });
-    APP.with(|a| if let Some(mut a) = a.borrow_mut().take() { a.save_cfg(); a.party_leave(); a.server.stop(); a.close_player(); a.save_cfg(); });
+    APP.with(|a| if let Some(mut a) = a.borrow_mut().take() { a.save_cfg(); let n = a.profile_name(); let av = a.cfg.avatar; a.friends.go_offline(&n, av, &a.cfg.avatar_url); a.discord.clear(); a.web_party = None; a.party_leave(); a.server.stop(); a.close_player(); a.save_cfg(); });
     env::flush();
     end()
 }

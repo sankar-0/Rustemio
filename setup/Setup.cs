@@ -126,6 +126,30 @@ static class Work {
         void GetIconLocation(IntPtr s, int n, out int i); void SetIconLocation([MarshalAs(UnmanagedType.LPWStr)] string s, int i);
         void SetRelativePath([MarshalAs(UnmanagedType.LPWStr)] string s, uint r); void Resolve(IntPtr h, uint f); void SetPath([MarshalAs(UnmanagedType.LPWStr)] string s);
     }
+    [DllImport("shell32.dll")] static extern void SHChangeNotify(int ev, uint flags, IntPtr a, IntPtr b);
+    static void ClaimOne(string root, string exe) {
+        var open = root + @"\shell\open\command";
+        var icon = root + @"\DefaultIcon";
+        var mine = "\"" + exe + "\" \"%1\"";
+        try {
+            string cur = null;
+            using (var k = Registry.CurrentUser.OpenSubKey(open)) cur = k != null ? k.GetValue("") as string : null;
+            using (var k = Registry.CurrentUser.CreateSubKey(root)) { k.SetValue("", "URL:Rustemio Protocol"); k.SetValue("URL Protocol", ""); }
+            using (var k = Registry.CurrentUser.CreateSubKey(icon)) k.SetValue("", "\"" + exe + "\",0");
+            using (var k = Registry.CurrentUser.CreateSubKey(open)) {
+                if (!string.IsNullOrEmpty(cur) && !cur.ToLowerInvariant().Contains("rustemio.exe")) k.SetValue("RustemioBefore", cur);
+                k.SetValue("", mine);
+            }
+        } catch { }
+    }
+    static void ClaimLinks(string exe) {
+        ClaimOne(@"Software\Classes\stremio", exe);
+        try {
+            using (var k = Registry.CurrentUser.OpenSubKey(@"Software\Classes\Stremio5.Url\shell\open\command"))
+                if (k != null) ClaimOne(@"Software\Classes\Stremio5.Url", exe);
+        } catch { }
+        SHChangeNotify(0x08000000, 0x0000, IntPtr.Zero, IntPtr.Zero);
+    }
     static void Link(string at, string dir) {
         var l = (IShellLinkW)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("00021401-0000-0000-C000-000000000046")));
         l.SetPath(Path.Combine(dir, "rustemio.exe")); l.SetWorkingDirectory(dir); l.SetDescription("Rustemio");
@@ -155,6 +179,8 @@ static class Work {
         if (!File.Exists(cfg) && !Directory.Exists(Path.Combine(dir, "data"))) { Directory.CreateDirectory(Path.GetDirectoryName(cfg)); File.WriteAllText(cfg, Say.En ? "{\"lang\": \"en\", \"arabic\": false}" : "{\"lang\": \"ar\", \"arabic\": true}"); }
         Link(MenuLink, dir);
         if (desktop) Link(DesktopLink, dir);
+        // Unless the user turned it off in the app.
+        try { if (!File.Exists(cfg) || !System.Text.RegularExpressions.Regex.IsMatch(File.ReadAllText(cfg), "\"links\"\\s*:\\s*false")) ClaimLinks(Path.Combine(dir, "rustemio.exe")); } catch (IOException) { }
         using (var k = Registry.CurrentUser.CreateSubKey(Key)) {
             k.SetValue("DisplayName", "Rustemio"); k.SetValue("DisplayVersion", Ver.Text); k.SetValue("Publisher", "Rustemio");
             k.SetValue("DisplayIcon", Path.Combine(dir, "rustemio.exe")); k.SetValue("InstallLocation", dir);
@@ -165,8 +191,8 @@ static class Work {
     }
     /// Removes only what the installer put there, and the app's own data folder when asked to.
     /// stremio:// links go back to whoever had them before the app (src/links.rs).
-    static void Links() {
-        const string root = @"Software\Classes\stremio", open = root + @"\shell\open\command";
+    static void LinksOne(string root) {
+        var open = root + @"\shell\open\command";
         string before;
         using (var k = Registry.CurrentUser.OpenSubKey(open, true)) {
             var now = k == null ? null : k.GetValue("") as string;
@@ -175,6 +201,11 @@ static class Work {
             if (before != null) { k.SetValue("", before); k.DeleteValue("RustemioBefore", false); }
         }
         if (before == null) Registry.CurrentUser.DeleteSubKeyTree(root, false);
+    }
+    static void Links() {
+        LinksOne(@"Software\Classes\stremio");
+        LinksOne(@"Software\Classes\Stremio5.Url");
+        SHChangeNotify(0x08000000, 0x0000, IntPtr.Zero, IntPtr.Zero);
     }
     public static void Uninstall(string dir, bool purge) {
         dir = Path.GetFullPath(dir).TrimEnd('\\');

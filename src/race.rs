@@ -2,6 +2,7 @@
 use crate::{app::*, index, env::{AppEnv, HTTP, RT, wake}, player::*};
 use std::{collections::VecDeque, sync::{Arc, Mutex, atomic::{AtomicU8, AtomicU64, Ordering::Relaxed}}, time::{Duration, Instant}};
 use stremio_core::{runtime::Env, types::{addon::{AggrRequest, ResourcePath, ResourceResponse}, resource::{Stream, StreamSource}}};
+use futures::StreamExt;
 
 const RUN: u8 = 0;
 const READY: u8 = 1;
@@ -175,21 +176,33 @@ impl App {
         let secs = { let c = self.core.read(); c.ctx.library.items.get(id).filter(|l| ty == "movie" || l.state.video_id.as_deref() == Some(&video)).map_or(0., |l| l.state.time_offset as f64 / 1000. - 3.) };
         let asks: Vec<_> = { let c = self.core.read(); AggrRequest::AllOfResource(ResourcePath::without_extra("stream", ty, &video)).plan(&c.ctx.profile.addons).into_iter().map(|(_, q)| AppEnv::addon_transport(&q.base).resource(&q.path)).collect() };
         let id = id.to_string();
-        self.spawn(async move {
-            let got = futures::future::join_all(asks.into_iter().map(|f| tokio::time::timeout(Duration::from_secs(5), f))).await;
-            let v: Vec<Stream> = got.into_iter().filter_map(|r| match r { Ok(Ok(ResourceResponse::Streams { streams })) => Some(streams), _ => None }).flatten().collect();
-            Box::new(move |a: &mut App| a.warm_got(id, v, if secs > 2. { secs } else { 0. }, 0)) as Job
+        let ty = ty.to_string();
+        let tx = self.tx.clone();
+        RT.spawn(async move {
+            let mut pending: futures::stream::FuturesUnordered<_> = asks.into_iter().map(|f| tokio::time::timeout(Duration::from_secs(5), f)).collect();
+            let mut all = vec![];
+            while let Some(result) = pending.next().await {
+                if let Ok(Ok(ResourceResponse::Streams { streams })) = result {
+                    all.extend(streams);
+                    let (ty, id, v) = (ty.clone(), id.clone(), all.clone());
+                    let _ = tx.send(Box::new(move |a: &mut App| a.warm_got(ty, id, v, if secs > 2. { secs } else { 0. }, 0)) as Job);
+                    wake();
+                }
+            }
         });
     }
-    fn warm_got(&mut self, id: String, v: Vec<Stream>, secs: f64, turn: u8) {
+    fn warm_got(&mut self, ty: String, id: String, v: Vec<Stream>, secs: f64, turn: u8) {
         if self.pl.is_some() || !self.warms.iter().any(|w| w.id == id) { return }
+        if self.warms.iter().any(|w| w.id == id && w.task.is_some()) { return; }
         let Some(base) = self.server.url() else {
-            if turn < 20 { self.spawn(async move { tokio::time::sleep(Duration::from_millis(250)).await; Box::new(move |a: &mut App| a.warm_got(id, v, secs, turn + 1)) as Job }); }
+            if turn < 20 { self.spawn(async move { tokio::time::sleep(Duration::from_millis(250)).await; Box::new(move |a: &mut App| a.warm_got(ty, id, v, secs, turn + 1)) as Job }); }
             return;
         };
         let last = self.played.get(&id).and_then(|l| l.hash.clone());
-        let rank = |s: &Stream| score(s, self.cfg.quality).0 + if last.is_some() && hash_of(s) == last { 1000. } else { 0. };
-        let Some(mut s) = v.into_iter().max_by(|a, b| rank(a).total_cmp(&rank(b))) else { return };
+        let wq = self.want_quality_for(&ty, &id);
+        let rank = |s: &Stream| score(s, wq).0 + if last.is_some() && hash_of(s) == last { 250. } else { 0. };
+        let Some(mut s) = v.into_iter().filter(|s| hash_of(s).is_some() && self.auto_resolution(&ty, &id, crate::app::lines_of(s)))
+            .max_by(|a, b| rank(a).total_cmp(&rank(b))) else { return };
         add_trackers(&mut s);
         let (Some(req), Some(u)) = (create_req(&base, &s), torrent_url(&base, &s)) else { return };
         eprintln!("warming {id}");
@@ -231,9 +244,9 @@ impl App {
     fn greet_got(&mut self, ty: String, id: String, v: Vec<Stream>, base: String, many: usize) {
         if self.pl.is_some() || !self.greets.iter().any(|g| g.id == id) { return }
         let last = self.played.get(&id).and_then(|l| l.hash.clone());
-        let q = self.cfg.quality;
+        let q = self.want_quality_for(&ty, &id);
         let want = if self.cfg.src_lang { self.core.read().ctx.profile.settings.audio_language.clone().unwrap_or_default() } else { String::new() };
-        let mut v: Vec<(f32, Stream)> = v.into_iter().filter(|s| matches!(s.source, StreamSource::Torrent { .. })).map(|s| (score(&s, q).0 - if self.cfg.no_thin { 45. * crate::about::squeezed(&s, if ty == "movie" { 110. } else { 30. }).min(3.) } else { 0. } + 150. * crate::about::tongue(&s, &want, "") as f32 + if last.is_some() && hash_of(&s) == last { 1000. } else { 0. }, s)).collect();
+        let mut v: Vec<(f32, Stream)> = v.into_iter().filter(|s| matches!(s.source, StreamSource::Torrent { .. }) && self.auto_resolution(&ty, &id, crate::app::lines_of(s))).map(|s| (score(&s, q).0 - if self.cfg.no_thin { 45. * crate::about::squeezed(&s, if ty == "movie" { 110. } else { 30. }).min(3.) } else { 0. } + 150. * crate::about::tongue(&s, &want, "") as f32 + if last.is_some() && hash_of(&s) == last { 250. } else { 0. }, s)).collect();
         v.sort_by(|a, b| b.0.total_cmp(&a.0));
         let (mut hashes, mut reqs) = (vec![], vec![]);
         for (_, mut s) in v {
@@ -272,7 +285,7 @@ impl App {
     pub fn lineup(&self) -> Vec<Src> {
         // Never above the quality asked for while there is anything else, and another language only when there is little choice.
         let q = self.wished();
-        let all: Vec<&Src> = self.det.srcs.iter().filter(|s| s.playable).collect();
+        let all: Vec<&Src> = self.det.srcs.iter().filter(|s| s.playable && self.auto_resolution(&self.det.ty, &self.det.id, s.res)).collect();
         let low = all.iter().any(|s| s.res <= q);
         let some = all.iter().filter(|s| s.tongue >= 0 && s.res <= q).count() >= 3;
         let good = all.iter().filter(|s| !s.thin && s.tongue >= 0 && s.res == q).count() >= 3;
@@ -281,14 +294,15 @@ impl App {
         let mut v: Vec<Src> = want[..n].iter().chain(other.iter().take(12 - n)).map(|s| (*s).clone()).collect();
         // Usually another quality is picked than the one set: three of those lead, and the best of the others stay in.
         let q = self.wished();
-        if q != self.cfg.quality { for s in v.iter_mut().filter(|s| s.res == q).take(3) { s.score += 1000.; } }
+        if q != self.want_quality() { for s in v.iter_mut().filter(|s| s.res == q).take(3) { s.score += 1000.; } }
         v.sort_by(|a, b| b.score.total_cmp(&a.score));
         v
     }
     /// The quality the user looks at: the one the list is narrowed to, or the one from the settings.
     fn wished(&self) -> u32 {
         let there = |q: &u32| *q > 1 && self.det.srcs.iter().any(|s| s.playable && s.res == *q);
-        if self.cfg.ask_src { [self.src_q, self.cfg.picked].into_iter().find(there).unwrap_or(self.cfg.quality) } else { self.cfg.quality }
+        let wq = self.want_quality();
+        if self.cfg.ask_src { [self.src_q, self.cfg.picked].into_iter().find(there).unwrap_or(wq) } else { wq }
     }
     /// The list was narrowed to another quality: its best few are connected right away.
     pub fn race_look(&mut self) {
@@ -314,7 +328,11 @@ impl App {
         }
     }
     /// As good as the quality asked for, or nothing on offer is.
-    pub fn fits(&self, s: &Src) -> bool { let q = self.cfg.quality; s.res == q || !self.det.srcs.iter().any(|x| x.playable && x.res == q) }
+    pub fn fits(&self, s: &Src) -> bool {
+        let q = self.want_quality();
+        self.auto_resolution(&self.det.ty, &self.det.id, s.res)
+            && (s.res == q || !self.det.srcs.iter().any(|x| x.playable && x.res == q))
+    }
     /// Connects the following episode while this one is ending.
     /// Collects what a torrent needs before its first picture at `secs`: start, index and that place, all at the same time.
     pub fn race_warm(&self, s: &Stream, secs: f64) {
@@ -491,15 +509,17 @@ impl App {
         let r = self.race.as_ref().filter(|r| r.video == video)?;
         let first = r.lanes.iter().filter_map(|l| l.ready_at).min()?;
         // A file may turn out larger than its name says.
-        let most = match self.cfg.quality { 2160.. => u32::MAX, 1440 => 2700, 1080 => 2100, 720 => 1400, _ => 1000 };
-        let fine = |l: &Lane| ((l.size.load(Relaxed) >> 32) as u32) < most && (l.src.res <= self.cfg.quality || l.hot);
+        let wq = self.want_quality();
+        let most = match wq { 2160.. => u32::MAX, 1440 => 2700, 1080 => 2100, 720 => 1400, _ => 1000 };
+        let eligible = |l: &Lane| self.auto_resolution(&self.det.ty, &self.det.id, l.src.res);
+        let fine = |l: &Lane| eligible(l) && ((l.size.load(Relaxed) >> 32) as u32) < most && (l.src.res <= wq || l.hot);
         let more = r.at.elapsed().as_millis() < 8000 && r.lanes.iter().any(|l| fine(l) && l.state.load(Relaxed) == RUN && needs_server(&l.src.stream));
-        let i = r.lanes.iter().position(|l| l.ready_at.is_some() && fine(l)).or_else(|| if more { None } else { r.lanes.iter().position(|l| l.ready_at.is_some()) })?;
+        let i = r.lanes.iter().position(|l| l.ready_at.is_some() && fine(l)).or_else(|| if more { None } else { r.lanes.iter().position(|l| l.ready_at.is_some() && eligible(l)) })?;
         // Whoever had this long and is still silent is not worth more waiting.
         let grace = if grace < 1000 && r.at.elapsed().as_millis() > 2500 { 0 } else { grace };
         // 4K takes longer to come in; without this a 1080p source would win every time. The same goes for the language.
         // After a moment only those that already send something are worth it, or one that nobody shares would hold up everything.
-        let (want, cur, at) = (self.cfg.quality, &r.lanes[i].src, r.at.elapsed().as_millis());
+        let (want, cur, at) = (wq, &r.lanes[i].src, r.at.elapsed().as_millis());
         let higher = want >= 2160 && cur.res < want;
         let near = |l: &Lane| at < 1800 || higher && at < 5000 && l.size.load(Relaxed) > 0;
         if r.lanes[..i].iter().any(|l| (cur.tongue < 0 && l.src.tongue >= 0 || higher && l.src.res == want && l.src.tongue >= cur.tongue) && l.task.is_some() && l.state.load(Relaxed) == RUN && near(l)) { return None }
@@ -509,7 +529,7 @@ impl App {
         let grace = if grace < 1000 && cur.res == want && cur.tongue >= 0 { grace.min(100) } else { grace };
         let better_running = r.lanes[..i].iter().any(|l| l.task.is_some() && l.state.load(Relaxed) == RUN);
         if better_running && first.elapsed().as_millis() < grace { return None }
-        let mut rest: Vec<&Lane> = r.lanes.iter().enumerate().filter(|(j, l)| *j != i && l.state.load(Relaxed) != DEAD).map(|x| x.1).collect();
+        let mut rest: Vec<&Lane> = r.lanes.iter().enumerate().filter(|(j, l)| *j != i && eligible(l) && l.state.load(Relaxed) != DEAD).map(|x| x.1).collect();
         rest.sort_by_key(|l| l.ready_at.is_none());
         Some((r.lanes[i].src.clone(), rest.into_iter().map(|l| l.src.clone()).collect()))
     }
@@ -592,7 +612,8 @@ impl App {
         if wait < if mid { 3000 } else if still { 300 } else if known { 2200 } else { 1200 } { return }
         // One that stays silent gives way even to another quality, if nothing else is ready.
         let any = still && wait > 1500;
-        let best = self.race.as_ref().unwrap().lanes.iter().filter(|l| l.ready_at.is_some() && (any && l.src.res <= cur.res.max(self.cfg.quality) || l.src.res == cur.res) && l.src.tongue >= cur.tongue.min(0) && hash_of(&l.src.stream) != ch).max_by_key(|l| (l.src.res == cur.res, l.src.res <= cur.res.max(1080), l.speed.load(Relaxed))).map(|l| (l.src.clone(), l.speed.load(Relaxed) as f64));
+        let wq = self.want_quality();
+        let best = self.race.as_ref().unwrap().lanes.iter().filter(|l| l.ready_at.is_some() && (any && l.src.res <= cur.res.max(wq) || l.src.res == cur.res) && l.src.tongue >= cur.tongue.min(0) && hash_of(&l.src.stream) != ch).max_by_key(|l| (l.src.res == cur.res, l.src.res <= cur.res.max(1080), l.speed.load(Relaxed))).map(|l| (l.src.clone(), l.speed.load(Relaxed) as f64));
         // One that is ready shows its picture at once, so before the first picture it need not be faster, only fast enough to go on.
         let least = if mid { flow * 1.5 } else { (flow * 0.6).clamp(if still { 80e3 } else { 300e3 }, 1500e3) };
         let Some((s, speed)) = best.filter(|b| b.1 > least) else { return };

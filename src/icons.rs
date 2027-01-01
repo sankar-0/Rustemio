@@ -43,3 +43,7 @@ pub const PEN: &str = r#"<path d="M4 20l1-4.500L16.500 4a2.100 2.100 0 0 1 3 3L8
 pub const GRIP: &str = r#"<path d="M5 8.500h14M5 15.500h14"/>"#;
 pub const PARTY: &str = r#"<circle cx="8.500" cy="8" r="3.500"/><path d="M2 20a6.500 6.500 0 0 1 13 0"/><path d="M15.500 4.800a3.500 3.500 0 0 1 0 6.400M18 14.500a6.500 6.500 0 0 1 4 5.500"/>"#;
 pub const LIST: &str = r#"<path d="M8 6h13M8 12h13M8 18h13M3.500 6h.01M3.500 12h.01M3.500 18h.01"/>"#;
+pub const STAR: &str = r#"<path d="m12 3.2 2.7 5.5 6.1.9-4.4 4.3 1 6-5.4-2.8-5.4 2.8 1-6-4.4-4.3 6.1-.9z"/>"#;
+pub const TREND: &str = r#"<path d="M3.5 17 9.5 11l4 4 7-7"/><path d="M15 8h5.5v5.5"/>"#;
+pub const SPARK: &str = r#"<path d="M12 3v4M12 17v4M3 12h4M17 12h4M5.6 5.6l2.8 2.8M15.6 15.6l2.8 2.8M18.4 5.6l-2.8 2.8M8.4 15.6l-2.8 2.8"/>"#;
+pub const UPLOAD: &str = r#"<path d="M12 16V4m0 0-4.5 4.5M12 4l4.5 4.5M4 16v3a1.5 1.5 0 0 0 1.5 1.5h13A1.5 1.5 0 0 0 20 19v-3"/>"#;

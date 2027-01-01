@@ -38,9 +38,9 @@ struct State {
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
 enum Here { Away, Busy, Watching }
 #[derive(Serialize, Deserialize, Debug)]
-struct Packet { id: u64, seq: u64, name: String, rtt: f64, here: Here, run: bool, st: State, said: Vec<(u64, String)>, bye: bool }
+struct Packet { id: u64, seq: u64, name: String, #[serde(default)] avatar: u8, #[serde(default)] avatar_url: String, rtt: f64, here: Here, run: bool, st: State, said: Vec<(u64, String)>, bye: bool }
 
-struct Member { id: u64, name: String, here: Here, seen: Instant }
+struct Member { id: u64, name: String, avatar: u8, avatar_url: String, here: Here, seen: Instant }
 #[derive(Clone)]
 pub struct Said { pub by: u64, pub name: String, pub text: String, pub at: Instant, no: u64 }
 
@@ -74,6 +74,7 @@ impl Room {
     fn host_here(&self) -> bool { self.st.host == self.me || self.members.iter().any(|m| m.id == self.st.host) }
     /// Whether `id` may change what everyone sees.
     fn may(&self, id: u64) -> bool { !self.st.lock || id == self.st.host || !self.host_here() }
+    pub fn member_names(&self) -> Vec<String> { self.members.iter().map(|x| x.name.clone()).collect() }
     pub fn count(&self) -> usize { self.members.len() + 1 }
     fn waits_for(&self) -> Vec<String> {
         let mut v: Vec<String> = self.members.iter().filter(|m| m.here == Here::Busy && !self.st.past.contains(&m.id)).map(|m| m.name.clone()).collect();
@@ -86,14 +87,14 @@ impl Room {
         on.min_by_key(|i| (*i != self.st.host, *i))
     }
     pub fn linked(&self) -> bool { self.heard.is_some_and(|t| t.elapsed().as_secs() < 9) }
-    fn send(&mut self, name: &str, bye: bool) {
+    fn send(&mut self, name: &str, avatar: u8, avatar_url: &str, bye: bool) {
         // Goes on counting after a restart.
         self.seq = (self.seq + 1).max(chrono::Utc::now().timestamp_millis() as u64);
         self.sent = Instant::now();
         self.mine.retain(|m| m.2.elapsed().as_secs() < 40);
         let st = State { pos: self.at(), ..self.st.clone() };
         let said = self.mine.iter().rev().take(4).rev().map(|m| (m.0, m.1.clone())).collect();
-        let p = Packet { id: self.me, seq: self.seq, name: name.into(), rtt: self.rtt, here: self.here, run: self.run, st, said, bye };
+        let p = Packet { id: self.me, seq: self.seq, name: name.into(), avatar, avatar_url: avatar_url.into(), rtt: self.rtt, here: self.here, run: self.run, st, said, bye };
         if let (Some(l), Some(s)) = (&self.line, &self.seal) && let Some(m) = serde_json::to_vec(&p).ok().and_then(|j| s.close(&j)) {
             l.send(m);
             self.flying.push((self.seq, self.sent));
@@ -103,18 +104,15 @@ impl Room {
 }
 
 impl App {
-    fn party_name(&self) -> String { Some(clean(&self.cfg.party_name, 24)).filter(|n| !n.is_empty()).unwrap_or_else(|| pick("ضيف", "Guest").into()) }
+    fn party_name(&self) -> String { Some(clean(&self.profile_name(), 24)).filter(|n| !n.is_empty()).unwrap_or_else(|| pick("ضيف", "Guest").into()) }
     pub fn party_open_ui(&mut self) {
-        self.texts.entry(Field::PartyName).or_insert_with(|| self.cfg.party_name.clone());
         self.texts.remove(&Field::PartyCode);
         self.modal = Modal::Party;
-        if self.party.is_none() && self.texts.get(&Field::PartyName).is_none_or(|n| n.trim().is_empty()) { self.focus = Some(Field::PartyName); }
+        if self.party.is_none() { self.focus = Some(Field::PartyCode); }
     }
     /// Opens a room, or enters one by its code.
     pub fn party_start(&mut self, code: Option<String>) {
-        self.cfg.party_name = clean(&self.texts.get(&Field::PartyName).cloned().unwrap_or(self.cfg.party_name.clone()), 24);
-        if self.cfg.party_id == 0 { self.cfg.party_id = relay::random_id(); }
-        self.save_cfg();
+        if self.cfg.party_id == 0 { self.cfg.party_id = relay::random_id(); self.save_cfg(); }
         self.party_leave();
         self.focus = None;
         let (me, no, now) = (self.cfg.party_id, relay::random_id(), Instant::now());
@@ -137,9 +135,9 @@ impl App {
         });
     }
     pub fn party_leave(&mut self) {
-        let name = self.party_name();
+        let (name, av) = (self.party_name(), self.cfg.avatar);
         let Some(mut r) = self.party.take() else { return };
-        r.send(&name, true);
+        r.send(&name, av, &self.cfg.avatar_url, true);
         if let Some(p) = &self.pl && r.nudge != 1. && let Some(m) = &self.mpv { m.set("speed", &p.speed.to_string()); }
         // Nobody is waited for any more.
         if self.pl.as_ref().is_some_and(|p| p.phase == Phase::Playing && p.paused && !p.asking) && r.st.play && !r.run { self.set_paused(false); }
@@ -147,7 +145,7 @@ impl App {
     }
     /// Whether this member may skip for everyone.
     pub fn party_free(&self) -> bool { !self.party_on() || self.party.as_ref().is_some_and(|r| r.may(r.me)) }
-    fn party_send(&mut self) { let n = self.party_name(); if let Some(r) = &mut self.party { r.send(&n, false); } }
+    fn party_send(&mut self) { let (n, av) = (self.party_name(), self.cfg.avatar); if let Some(r) = &mut self.party { r.send(&n, av, &self.cfg.avatar_url, false); } }
     /// What plays here, as others can open it too: trailers and pasted links are not.
     fn party_media(&self) -> Option<Media> {
         let p = self.pl.as_ref()?;
@@ -273,10 +271,10 @@ impl App {
         let fresh = !r.members.iter().any(|m| m.id == p.id);
         if fresh {
             if r.members.len() >= 30 { return }
-            r.members.push(Member { id: p.id, name: name.clone(), here: p.here, seen: at });
+            r.members.push(Member { id: p.id, name: name.clone(), avatar: p.avatar, avatar_url: String::new(), here: p.here, seen: at });
         }
         let m = r.members.iter_mut().find(|m| m.id == p.id).unwrap();
-        (m.name, m.here, m.seen) = (name.clone(), p.here, at);
+        (m.name, m.avatar, m.avatar_url, m.here, m.seen) = (name.clone(), p.avatar, if crate::friends::safe_picture(&p.avatar_url) { p.avatar_url } else { String::new() }, p.here, at);
         for (no, text) in p.said.iter().take(4) {
             let text = clean(text, 300);
             if text.is_empty() || r.chat.iter().any(|c| c.by == p.id && c.no >= *no) { continue }
@@ -421,29 +419,112 @@ impl App {
             None => self.say("الكود ناقص أو فيه خطأ"),
         }
     }
-    pub fn party_height(&self) -> f32 { self.party.as_ref().map_or(410., |r| 308. + r.count().min(5) as f32 * 40. + if r.st.media.is_some() { 48. } else { 0. }) }
+    pub fn party_height(&self) -> f32 {
+        let invite_h = if self.party_invite_open {
+            44. + (self.friends.list.len().clamp(1, 4) as f32 * 52.)
+        } else { 0. };
+        invite_h + match &self.party {
+            None => 476.,
+            Some(r) => 356. + r.count().min(5) as f32 * 40. + if r.st.media.is_some() { 48. } else { 0. },
+        }
+    }
     pub fn party_modal(&mut self, b: R) {
         let i = r(b.x + 36., b.y, b.w - 72., b.h);
-        self.g.text("نتابع سوا", r(i.x, b.y + 20., i.w, 40.), t(27., W::Black, HI).center());
         let half = (i.w - 12.) / 2.;
+
+        // At least six places, one of them always free, until the row is full.
+        let named = self.party_faces((i.x + i.w / 2., b.y + 104.), 66., 46., i.w, 6);
+        self.g.text("نتابع سوا", r(i.x, b.y + 20., i.w, 40.), t(27., W::Black, HI.a(1. - named)).center());
+
+        // Expandable Friend Invite Picker when user clicks '+'
+        let mut dy = 0f32;
+        if self.party_invite_open {
+            let flist = self.friends.list.clone();
+            let panel_h = 34. + (flist.len().clamp(1, 4) as f32 * 52.);
+            let pb = r(i.x, b.y + 148., i.w, panel_h);
+            self.g.fill(pb, 14., C(0xffffff, 0.055));
+            self.g.text("دعوة الأصدقاء", r(pb.x + 14., pb.y + 6., pb.w - 28., 22.), t(14., W::Black, ACC));
+            if flist.is_empty() {
+                self.g.text("ما عندك أصدقاء مضافين للحين", r(pb.x + 14., pb.y + 34., pb.w - 28., 44.), t(13.5, W::Medium, DIM).center().mid());
+            } else {
+                let area = r(pb.x, pb.y + 30., pb.w, pb.h - 32.);
+                let mut py = area.y + 2. - self.scroll("invite", area, flist.len() as f32 * 52., false);
+                self.clip(area);
+                for f in flist {
+                    if py + 52. < area.y || py > area.bottom() { py += 52.; continue }
+                    let live = self.friends.live.get(&f.code).cloned().unwrap_or_default();
+                    let name = if !live.name.is_empty() { live.name.clone() } else { f.name.clone() };
+                    let av = if live.seen.is_some() { live.avatar } else { f.avatar };
+                    let row = r(pb.x + 8., py, pb.w - 16., 46.);
+                    self.g.fill(row, 10., C(0xffffff, 0.04));
+                    crate::friends::draw_avatar(&self.g, &mut self.img, r(row.right() - 42., row.y + 7., 32., 32.), av, if live.seen.is_some() { &live.avatar_url } else { &f.avatar_url }, &name, Some(live.online), false);
+                    self.g.text(&name, r(row.x + 92., row.y + 11., row.w - 142., 24.), t(14.5, W::Bold, HI).verbatim());
+                    let fc = f.code.clone();
+                    self.button(r(row.x + 8., row.y + 7., 76., 32.), "", "دعوة", true, move |a| {
+                        a.invite_friend_to_party(fc.clone());
+                    });
+                    py += 52.;
+                }
+                self.unclip();
+            }
+            dy = panel_h + 10.;
+        }
+
         if self.party.is_none() {
-            self.g.text("الفلم ينفتح عندكم كلكم، وعلى نفس الثانية", r(i.x, b.y + 62., i.w, 26.), t(15., W::Medium, MUTED).body().center());
-            self.field(Field::PartyName, r(i.x, b.y + 106., i.w, 46.), "اسمك اللي يطلع لأخوياك", icons::USER);
-            self.button(r(i.x, b.y + 166., i.w, 50.), icons::PARTY, "سوّ غرفة جديدة", true, |a| a.party_start(None));
-            self.g.text("أو ادخل غرفة خويك", r(i.x, b.y + 240., i.w, 26.), t(15., W::Bold, MUTED).center());
-            self.field(Field::PartyCode, r(i.x + 122., b.y + 276., i.w - 122., 46.), "كود الغرفة", icons::LINK);
-            self.button(r(i.x, b.y + 276., 110., 46.), "", "ادخل", false, |a| a.party_enter());
-            self.g.text("الدردشة والأسماء واللي تتابعونه كله مشفّر بالكود", r(i.x, b.y + 346., i.w, 44.), t(13., W::Medium, DIM).body().center().lines(2));
+            self.g.text("انضم لغرفة نتابع سوا", r(i.x, b.y + 150. + dy, i.w, 34.), t(23., W::Black, HI).center());
+            self.g.text("أدخل كود الغرفة اللي أرسله لك خويك", r(i.x, b.y + 186. + dy, i.w, 24.), t(14.5, W::Medium, MUTED).body().center());
+
+            // Segmented underline code slots (10 characters: 5 + 5), clicking focuses Field::PartyCode.
+            let raw_code: String = self.texts.get(&Field::PartyCode).map(|s| s.as_str()).unwrap_or("")
+                .chars().filter(|c| c.is_ascii_alphanumeric()).map(|c| c.to_ascii_uppercase()).take(10).collect();
+            let chars: Vec<char> = raw_code.chars().collect();
+            let on_code = self.focus == Some(Field::PartyCode);
+            let slot_area = r(i.x, b.y + 224. + dy, i.w, 52.);
+            let gap = 7.;
+            let mid_gap = 12.;
+            let sw = (i.w - 9. * gap - mid_gap) / 10.;
+            // Draw slots left-to-right regardless of RTL mirroring so English codes read naturally.
+            let m = self.g.mirror(None);
+            let mut sx = slot_area.x;
+            for idx in 0..10 {
+                if idx == 5 { sx += mid_gap; }
+                let sr = r(sx, slot_area.y, sw, 46.);
+                let active = on_code && idx == chars.len().min(9);
+                let filled = idx < chars.len();
+                self.g.fill(r(sr.x, sr.bottom() - 3., sr.w, 3.), 1.5, if active { ACC } else if filled { C(0xffffff, 0.55) } else { C(0xffffff, 0.2) });
+                if let Some(&ch) = chars.get(idx) {
+                    self.g.text(&ch.to_string(), sr, t(22., W::Black, HI).center().mid().verbatim());
+                } else if active {
+                    self.g.fill(r(sr.x + sr.w / 2. - 1., sr.y + 10., 2., 24.), 1., ACC);
+                }
+                sx += sw + gap;
+            }
+            self.g.mirror(m);
+            self.hit(slot_area, |a| { a.focus = Some(Field::PartyCode); a.sel_all = false; });
+
+            let can_join = chars.len() >= 10;
+            self.button(r(i.x, b.y + 292. + dy, i.w, 50.), "", "ادخل", can_join, |a| a.party_enter());
+            self.button(r(i.x, b.y + 352. + dy, i.w, 46.), icons::PARTY, "سوّ غرفة جديدة", !can_join, |a| a.party_start(None));
+
+            self.g.text("الدردشة والأسماء واللي تتابعونه كله مشفّر بالكود", r(i.x, b.y + 412. + dy, i.w, 38.), t(13., W::Medium, DIM).body().center().lines(2));
             return;
         }
+
         let r0 = self.party.as_ref().unwrap();
         let (code, linked, slow, host, lock, media) = (relay::show_code(&r0.code), r0.linked(), r0.since.elapsed().as_secs() > 15, r0.st.host == r0.me, r0.st.lock, r0.st.media.clone());
         let alone = r0.members.is_empty();
-        self.g.text(&code, r(i.x, b.y + 62., i.w, 58.), t(40., W::Black, HI).center().verbatim());
+        self.g.text(&code, r(i.x, b.y + 148. + dy, i.w, 46.), t(34., W::Black, HI).center().verbatim());
         let s = if !linked { if slow { "ما قدرنا نتصل. تأكد من النت، ونحاول مرة ثانية" } else { "نتصل بالغرفة" } } else if alone { if host { "أرسل الكود لأخوياك، وشغّل أي فلم أو حلقة" } else { "ما فيه أحد في الغرفة للحين" } } else { "أي فلم أو حلقة تشغّلها تنفتح عندكم كلكم" };
-        self.g.text(s, r(i.x, b.y + 122., i.w, 26.), t(14.5, W::Medium, MUTED).body().center());
-        self.button(r(i.x + i.w / 2. - 110., b.y + 160., 220., 46.), "", "انسخ الدعوة", true, |a| a.party_copy());
-        let mut y = b.y + 222.;
+        self.g.text(s, r(i.x, b.y + 196. + dy, i.w, 24.), t(14., W::Medium, MUTED).body().center());
+        self.button(r(i.x + half + 12., b.y + 228. + dy, half, 44.), "", "انسخ الدعوة", true, |a| a.party_copy());
+        let web_lbl = match &self.web_party {
+            Some(w) if w.public_url.is_some() => "نسخ رابط الويب",
+            Some(w) if w.failed() => "حاول مرة ثانية",
+            Some(_) => "جاري تجهيز الرابط…",
+            None => "رابط للمتصفح (Web)",
+        };
+        self.button(r(i.x, b.y + 228. + dy, half, 44.), icons::GLOBE, web_lbl, false, |a| a.start_web_party());
+        let mut y = b.y + 284. + dy;
         y = self.party_people(i.x, y, i.w, 5);
         if let Some(m) = media {
             self.g.icon(icons::FILM, i.right() - 14., y + 20., 20., MUTED, false);
@@ -453,20 +534,105 @@ impl App {
         }
         y += 6.;
         if host { self.button(r(i.x + half + 12., y, half, 44.), icons::LOCK, if lock { "افتح التحكم للكل" } else { "التحكم لي أنا بس" }, false, |a| a.party_lock()); }
-        self.button(r(i.x, y, if host { half } else { i.w }, 44.), "", "اطلع من الغرفة", false, |a| { a.party_leave(); a.modal = Modal::None; });
+        self.button(r(i.x, y, if host { half } else { i.w }, 44.), "", "اطلع من الغرفة", false, |a| { a.web_party = None; a.party_invite_open = false; a.party_leave(); a.modal = Modal::None; });
+    }
+    pub fn party_web_say(&mut self, name: String, text: String) {
+        let Some(r0) = &mut self.party else { return };
+        let (name, text) = (clean(&name, 24), clean(&text, 240));
+        // Whoever has the link may write; not without end, though.
+        if text.is_empty() || r0.chat.iter().rev().take(12).filter(|m| m.by == 0 && m.at.elapsed().as_secs() < 10).count() >= 6 { return }
+        let no = (chrono::Utc::now().timestamp_millis() as u64).max(r0.mine.last().map_or(0, |m| m.0 + 1));
+        // The others in the room do not see the page: it is passed on to them, with the writer's name in front.
+        r0.mine.push((no, format!("{name}: {text}"), Instant::now()));
+        r0.chat.push(Said { by: 0, no, name, text, at: Instant::now() });
+        if r0.chat.len() > 200 { r0.chat.remove(0); }
+        r0.unread += 1;
+        self.party_send();
+        self.dirty = true;
+    }
+    /// Everybody in the room, oneself first: number, name, picture, whether it is oneself, and what they are doing.
+    fn party_all(&self) -> Vec<(u64, String, u8, String, bool, &'static str)> {
+        let me = self.party_name();
+        let Some(r0) = &self.party else { return vec![(0, me, self.cfg.avatar, self.cfg.avatar_url.clone(), true, "")] };
+        let mut v = vec![(r0.me, pick(format!("{me} (أنت)"), format!("{me} (you)")), self.cfg.avatar, self.cfg.avatar_url.clone(), true, self.party_status(None))];
+        v.extend((0..r0.members.len()).map(|i| (r0.members[i].id, r0.members[i].name.clone(), r0.members[i].avatar, r0.members[i].avatar_url.clone(), false, self.party_status(Some(i)))));
+        v
+    }
+    /// The pictures of everybody in a row, each over the next, around the middle `c`. The one under the pointer springs up
+    /// and a name tag glides after it; after https://animate-ui.com (avatar group), our own code. Free places ask friends in.
+    /// Returns how far the name tag is there.
+    fn party_faces(&mut self, c: (f32, f32), d: f32, step: f32, wide: f32, least: usize) -> f32 {
+        let people = self.party_all();
+        let most = 10;
+        // The last place tells how many more there are.
+        let shown = if people.len() >= most { most - 1 } else { people.len() };
+        let more = people.len() - shown;
+        let n = if more > 0 { most } else { (people.len() + 1).clamp(least, most) };
+        let step = step.min((wide - d) / (n - 1) as f32);
+        // From the right like the writing; the mirror turns it for English.
+        let x0 = c.0 + (n - 1) as f32 * step / 2.;
+        let mut at = vec![];
+        for i in 0..n {
+            let id = people.get(i).filter(|_| i < shown).map_or(1000 + i, |p| (p.0 % 1_000_003) as usize + 2000);
+            // They spread out from the middle, and move over when somebody comes or goes.
+            let off = self.spring(key("facex", id), 0., x0 - i as f32 * step - c.0, 0.45, 0.25);
+            at.push((id, c.0 + off));
+        }
+        // A raised picture keeps the pointer on its old place too, or it would fall and rise again without end.
+        let over = (0..n).find(|&i| {
+            let (x, up) = (at[i].1, self.anims_at(key("faceup", at[i].0)).max(0.) * d * 0.3);
+            let q = r(x - d / 2., c.1 - d / 2. - up, d, d + up);
+            self.hov(q) && { let m = self.g.place(q); let (mx, my) = (self.mouse.0 - m.x - d / 2., self.mouse.1); let low = c.1.min(my.max(c.1 - up)); mx.hypot(my - low) <= d / 2. }
+        });
+        for i in (0..n).rev() {
+            let (id, x) = at[i];
+            let up = self.spring(key("faceup", id), 0., (over == Some(i)) as u8 as f32, 0.363, 0.51);
+            let y = c.1 - up * d * 0.3;
+            // A gap of the window's own colour between one and the next.
+            self.g.circle(x, y, d / 2. + 3.5, C(0x0b0b0d, 0.94));
+            let slot = r(x - d / 2., y - d / 2., d, d);
+            let lit = self.party_invite_open || over == Some(i);
+            if i < shown {
+                let (_, name, av, url, me, state) = &people[i];
+                crate::friends::draw_avatar(&self.g, &mut self.img, slot, *av, url, name, (!state.is_empty()).then_some(*state == "يتابع"), *me);
+            } else {
+                self.g.circle(x, y, d / 2., if lit { ACC } else { C(0xffffff, 0.36) });
+                self.g.circle(x, y, d / 2. - 1.8, C(0x0b0b0d, 1.));
+                if more > 0 { self.g.text(&format!("+{more}"), slot, t(d * 0.28, W::Black, HI).center().mid().verbatim()); }
+                else { self.g.icon(icons::PLUS, if i > 0 { x - (d - step) * 0.4 } else { x }, y, d * 0.3, if lit { ACC } else { C(0xffffff, 0.78) }, false); }
+            }
+            self.hit(r(x - step / 2., c.1 - d / 2., step, d), move |a| if i >= shown && more == 0 {
+                let on = a.modal != Modal::Party || !a.party_invite_open;
+                if a.modal != Modal::Party { a.close_menu(); a.party_open_ui(); }
+                a.party_invite_open = on;
+            });
+        }
+        let seen = self.anim(key("facetag", 0), over.is_some() as u8 as f32);
+        let Some(i) = over.or(self.face.filter(|i| *i < n && seen > 0.02)) else { self.face = None; for i in 0..8 { self.anims.remove(&key("facetag", 110 + i)); } return 0. };
+        self.face = Some(i);
+        let s = if i < shown { let p = &people[i]; if p.5.is_empty() { p.1.clone() } else { format!("{} · {}", p.1, crate::lang::tl(p.5)) } }
+            else if more > 0 { people[shown..].iter().take(4).map(|p| p.1.clone()).collect::<Vec<_>>().join(crate::lang::comma()) }
+            else { crate::lang::tl("دعوة الأصدقاء").to_string() };
+        let st = t(14., W::Bold, ONA.a(seen)).center().mid().verbatim();
+        let w = (self.g.measure(&s, wide - 24., st).0 + 26.).min(wide);
+        let mid = at[i].1.clamp(c.0 - wide / 2. + w / 2., c.0 + wide / 2. - w / 2.);
+        let top = c.1 - d * 0.8 - 40.;
+        let q = self.glide("facetag", c, r(mid - w / 2., top, w, 30.));
+        let q = r(q.x, q.y + 8. * (1. - seen), q.w, q.h);
+        // Its point stays over the picture.
+        for k in 0..6 { let e = 5.5 - k as f32; self.g.fill(r(at[i].1 - e, q.bottom() - 0.5 + k as f32, 2. * e, 1.3), 0., ACC.a(seen)); }
+        self.g.fill(q, 9., ACC.a(seen));
+        self.g.text(&s, q, st);
+        seen
     }
     fn party_people(&mut self, x: f32, mut y: f32, w: f32, most: usize) -> f32 {
-        let me = self.party_name();
-        let r0 = self.party.as_ref().unwrap();
-        let host = r0.st.host;
-        let mut v = vec![(r0.me, pick(format!("{me} (أنت)"), format!("{me} (you)")), self.party_status(None))];
-        v.extend((0..r0.members.len()).map(|i| (r0.members[i].id, r0.members[i].name.clone(), self.party_status(Some(i)))));
+        let host = self.party.as_ref().unwrap().st.host;
+        let v = self.party_all();
         let more = v.len().saturating_sub(most);
-        for (id, n, s) in v.into_iter().take(most) {
+        for (id, n, av, url, is_self, s) in v.into_iter().take(most) {
             let c = r(x + w - 32., y + 4., 30., 30.);
-            self.g.fill(c, 15., C(0xffffff, 0.12));
-            self.g.text(&n.chars().next().unwrap_or(' ').to_uppercase().to_string(), c, t(14., W::Black, HI).body().center().mid());
-            self.g.text(&n, r(x + 130., y, w - 174., 38.), t(15.5, W::Bold, HI).mid());
+            crate::friends::draw_avatar(&self.g, &mut self.img, c, av, &url, &n, None, is_self);
+            self.g.text(&n, r(x + 130., y, w - 174., 38.), t(15.5, W::Bold, HI).mid().verbatim());
             self.g.text(if id == host && s == "في الغرفة" { "صاحب الغرفة" } else { s }, r(x, y, 126., 38.), t(13.5, W::Bold, MUTED).left().mid());
             y += 40.;
         }
@@ -477,7 +643,7 @@ impl App {
     pub fn party_menu(&mut self) {
         let (w, h) = (400f32.min(self.g.w - 56.), (self.g.h - 210.).min(560.));
         let b = r(self.g.w - 28. - w, self.g.h - self.osd_h() - h, w, h);
-        self.sheet(b, 18., C(0x0d0d0f, 0.97));
+        if !self.popup_at(b) { self.hit(b, |_| {}); return; }
         self.hit(b, |_| {});
         let m = self.g.mirror(crate::lang::en().then_some(b.x + b.right()));
         let i = r(b.x + 18., b.y, b.w - 36., b.h);
@@ -485,7 +651,7 @@ impl App {
         self.button(r(i.x, b.y + 14., 40., 40.), icons::GEAR, "", false, |a| { a.close_menu(); a.party_open_ui() });
         self.button(r(i.x + 48., b.y + 14., 40., 40.), icons::LINK, "", false, |a| a.party_copy());
         self.g.text(&code, r(i.x + 96., b.y + 14., i.w - 96., 40.), t(20., W::Black, HI).mid().verbatim());
-        let y = self.party_people(i.x, b.y + 64., i.w, 3) + 6.;
+        let y = b.y + 128.;
         self.g.fill(r(i.x, y, i.w, 1.), 0., LINE);
         let area = r(i.x, y + 8., i.w, b.bottom() - 74. - y - 8.);
         let r0 = self.party.as_mut().unwrap();
@@ -512,6 +678,8 @@ impl App {
             self.g.text(&c.text, r(q.x + 12., q.y + 22., q.w - 24., h - 30.), st);
         }
         self.unclip();
+        // Last, as the name tag goes over what is above it.
+        self.party_faces((i.x + i.w / 2., b.y + 94.), 46., 34., i.w, 5);
         self.field(Field::PartyChat, r(i.x, b.bottom() - 60., i.w, 44.), "اكتب رسالة", icons::PEN);
         self.g.mirror(m);
     }
@@ -574,7 +742,7 @@ mod tests {
     fn room(me: u64, members: &[(u64, Here)]) -> Room {
         let now = Instant::now();
         Room { code: String::new(), me, no: 0, line: None, seal: None, st: st(1, 1), anchor: now, run: false, here: Here::Watching, opener: false, joining: None, pending: false, shared: false, last: None,
-            members: members.iter().map(|m| Member { id: m.0, name: m.0.to_string(), here: m.1, seen: now }).collect(), seqs: HashMap::new(), seq: 0, sent: now, flying: vec![], rtt: 0., heard: None, since: now, pushed: now, sought: now, nudge: 1., chat: vec![], unread: 0, mine: vec![] }
+            members: members.iter().map(|m| Member { id: m.0, name: m.0.to_string(), avatar: 0, avatar_url: String::new(), here: m.1, seen: now }).collect(), seqs: HashMap::new(), seq: 0, sent: now, flying: vec![], rtt: 0., heard: None, since: now, pushed: now, sought: now, nudge: 1., chat: vec![], unread: 0, mine: vec![] }
     }
     #[test]
     fn last_change_holds() {

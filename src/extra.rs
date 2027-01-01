@@ -1,6 +1,6 @@
 //! What surrounds a title: cast, film series, similar titles, where to watch, and what each streaming service has.
 //! Cast, series and people come from the TMDB add-on; the rest from JustWatch's public site data. Neither needs a key.
-use crate::{ar, env::{HTTP, cached_get}, lang, logos};
+use crate::{ar, env::{DATA, HTTP, age, cached_get, hash}, lang, logos};
 use futures::{StreamExt, stream};
 use serde_json::{Value, json};
 use std::{collections::HashMap, sync::{LazyLock, Mutex}, time::{Duration, Instant}};
@@ -9,7 +9,7 @@ use std::{collections::HashMap, sync::{LazyLock, Mutex}, time::{Duration, Instan
 pub struct Person { pub name: String, pub role: String, pub photo: String }
 #[derive(Clone, Default)]
 pub struct Offer { pub name: String, pub icon: String, pub url: String }
-#[derive(Clone, Default)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 pub struct Found { pub ty: String, pub id: String, pub name: String, pub poster: String, pub bg: String, pub year: String, pub rating: String, pub desc: String }
 
 /// Name, JustWatch code, country whose list is shown, logo.
@@ -61,14 +61,80 @@ pub async fn set_card(seed: &str) -> Option<Found> {
     let (name, _) = series_of(&m)?;
     Some(Found { name, id: seed.into(), ty: "collection".into(), ..found(&m, "movie") })
 }
+/// Films or series of a person, cached on disk for 24 h with a fast TMDB direct path when a key is set.
+pub async fn works_kind(name: &str, ty: &'static str) -> Vec<Found> {
+    let cache_key = format!("person_{ty}_{}_{}", if lang::en() { "en" } else { "ar" }, hash(name));
+    let path = DATA.join("http").join(cache_key);
+    if age(&path).is_some_and(|a| a < Duration::from_secs(86400))
+        && let Ok(t) = std::fs::read_to_string(&path)
+        && let Ok(v) = serde_json::from_str::<Value>(&t)
+    {
+        if let Some(arr) = v["metas"].as_array() {
+            return arr.iter().map(|m| found(m, ty)).filter(|f| !f.poster.is_empty() && !f.id.contains("no-content")).collect();
+        }
+    }
+    // Fast direct TMDB API path if user provided a TMDB key (~150 ms).
+    let key = ar::TMDB_KEY.lock().unwrap().clone();
+    if !key.is_empty() {
+        let lang_q = if lang::en() { "en-US" } else { "ar-SA" };
+        let u = format!("https://api.themoviedb.org/3/search/person?api_key={key}&language={lang_q}&query={}", enc(name));
+        if let Ok(r) = HTTP.get(&u).timeout(Duration::from_secs(6)).send().await
+            && let Ok(t) = r.text().await
+            && let Ok(v) = serde_json::from_str::<Value>(&t)
+            && let Some(pid) = v["results"][0]["id"].as_u64()
+        {
+            let ep = if ty == "movie" { "movie_credits" } else { "tv_credits" };
+            let cu = format!("https://api.themoviedb.org/3/person/{pid}/{ep}?api_key={key}&language={lang_q}");
+            if let Ok(r) = HTTP.get(&cu).timeout(Duration::from_secs(6)).send().await
+                && let Ok(t) = r.text().await
+                && let Ok(v) = serde_json::from_str::<Value>(&t)
+                && let Some(cast) = v["cast"].as_array()
+            {
+                let mut rows: Vec<(f64, Found)> = cast.iter().filter_map(|m| {
+                    let poster = m["poster_path"].as_str()?;
+                    let tid = m["id"].as_u64()?;
+                    let title = m[if ty == "movie" { "title" } else { "name" }].as_str()?.trim().to_string();
+                    if title.is_empty() { return None; }
+                    let date = m[if ty == "movie" { "release_date" } else { "first_air_date" }].as_str().unwrap_or("");
+                    let year = date.get(..4).unwrap_or("").to_string();
+                    let pop = m["popularity"].as_f64().unwrap_or(0.);
+                    let rating = m["vote_average"].as_f64().filter(|x| *x > 0.).map(|x| format!("{x:.1}")).unwrap_or_default();
+                    let bg = m["backdrop_path"].as_str().map(|b| format!("https://image.tmdb.org/t/p/w1280{b}")).unwrap_or_default();
+                    Some((pop, Found { ty: ty.into(), id: format!("tmdb:{tid}"), name: title, poster: format!("https://image.tmdb.org/t/p/w342{poster}"), bg, year, rating, desc: s(m, "overview") }))
+                }).collect();
+                rows.sort_by(|a, b| b.0.total_cmp(&a.0));
+                let mut out: Vec<Found> = vec![];
+                for (_, f) in rows {
+                    if out.iter().all(|x| x.id != f.id) { out.push(f); }
+                    if out.len() >= 40 { break; }
+                }
+                if !out.is_empty() { return out; }
+            }
+        }
+    }
+    let url = format!("{}/catalog/{ty}/tmdb.search/search={}.json", ar::addon(), enc(name));
+    let Ok(r) = HTTP.get(&url).timeout(Duration::from_secs(9)).send().await else { return vec![] };
+    if !r.status().is_success() { return vec![]; }
+    let Ok(t) = r.text().await else { return vec![] };
+    let Ok(v) = serde_json::from_str::<Value>(&t) else { return vec![] };
+    if v["metas"].is_array() { let _ = std::fs::write(&path, t.as_bytes()); }
+    v["metas"].as_array().into_iter().flatten().map(|m| found(m, ty)).filter(|f| !f.poster.is_empty() && !f.id.contains("no-content")).collect()
+}
+/// Fast JustWatch search (~500 ms) for an actor's movies/series so the page populates immediately.
+pub async fn works_fast_jw(name: &str) -> [Vec<Found>; 2] {
+    const Q: &str = "query W($c:Country!,$l:Language!,$f:TitleFilter){popularTitles(country:$c,first:36,filter:$f){edges{node{objectType content(country:$c,language:$l){title originalReleaseYear posterUrl(profile:S332) externalIds{imdbId}}}}}}";
+    let Some(d) = ask(Q, json!({ "c": "US", "l": tongue(), "f": { "searchQuery": name } })).await else { return Default::default() };
+    let mut m = vec![];
+    let mut s_list = vec![];
+    for f in titles(&d["popularTitles"]) {
+        if f.poster.is_empty() { continue; }
+        if f.ty == "series" { s_list.push(f); } else { m.push(f); }
+    }
+    [m, s_list]
+}
 /// Films and series of a person.
 pub async fn works(name: &str) -> [Vec<Found>; 2] {
-    let list = |ty: &'static str| async move {
-        let Ok(t) = cached_get(format!("{}/catalog/{ty}/tmdb.search/search={}.json", ar::addon(), enc(name))).await else { return vec![] };
-        let v: Value = serde_json::from_str(&t).unwrap_or_default();
-        v["metas"].as_array().into_iter().flatten().map(|m| found(m, ty)).filter(|f| !f.poster.is_empty() && !f.id.contains("no-content")).collect()
-    };
-    let (a, b) = futures::join!(list("movie"), list("series"));
+    let (a, b) = futures::join!(works_kind(name, "movie"), works_kind(name, "series"));
     [a, b]
 }
 
@@ -115,8 +181,58 @@ pub async fn market(ty: &str, id: &str, name: &str, country: &str) -> (Vec<Found
     if at.is_empty() { at = offers(&["RENT", "BUY"]); }
     (titles(&n["similarTitlesV2"]), at)
 }
-/// Anime by itself: cartoons that a Japanese studio only had a share in stay out, but for a few that belong.
-pub async fn anime(films: bool) -> Vec<Found> {
+/// The name of the whole series, for an entry that is one season of it.
+fn whole(name: &str) -> String {
+    let low = name.to_ascii_lowercase();
+    let cut = [" season ", " 2nd season", " 3rd season", " second season", " final season", " part ", " cour "].iter().filter_map(|c| low.find(c)).filter(|i| *i > 2).min().unwrap_or(name.len());
+    let n = name.get(..cut).unwrap_or(name).trim_end_matches([':', ' ', '-']);
+    n.strip_suffix(" (TV)").unwrap_or(n).to_string()
+}
+/// Anime that people watch these days and then the best known of all, series and films, from AniList. Kept for some hours.
+pub async fn anime() -> [Vec<Found>; 2] {
+    let path = DATA.join("http").join("anime_rows");
+    let kept = || std::fs::read(&path).ok().and_then(|b| serde_json::from_slice::<[Vec<Found>; 2]>(&b).ok());
+    if age(&path).is_some_and(|a| a < Duration::from_secs(6 * 3600)) && let Some(v) = kept() { return v }
+    if let Some(v) = famous().await { let _ = std::fs::write(&path, serde_json::to_vec(&v).unwrap_or_default()); return v }
+    if let Some(v) = kept() { return v }
+    let (a, b) = futures::join!(anime_market(false), anime_market(true));
+    [a, b]
+}
+async fn famous() -> Option<[Vec<Found>; 2]> {
+    const Q: &str = "fragment f on Media{id title{romaji english} startDate{year} coverImage{extraLarge}} {now:Page(perPage:50){media(type:ANIME,format_in:[TV,ONA],sort:TRENDING_DESC,isAdult:false,popularity_greater:100000,status_not:NOT_YET_RELEASED){...f}} top:Page(perPage:50){media(type:ANIME,format_in:[TV,ONA],sort:POPULARITY_DESC,isAdult:false){...f}} top2:Page(perPage:50,page:2){media(type:ANIME,format_in:[TV,ONA],sort:POPULARITY_DESC,isAdult:false){...f}} filmnow:Page(perPage:10){media(type:ANIME,format:MOVIE,sort:TRENDING_DESC,isAdult:false,popularity_greater:100000,status_not:NOT_YET_RELEASED){...f}} film:Page(perPage:50){media(type:ANIME,format:MOVIE,sort:POPULARITY_DESC,isAdult:false){...f}}}";
+    let post = async |u: &str, body: Value| { let r = HTTP.post(u).header("content-type", "application/json").timeout(Duration::from_secs(15)).body(body.to_string()).send().await.ok()?.error_for_status().ok()?; serde_json::from_str::<Value>(&r.text().await.ok()?).ok() };
+    let d = post("https://graphql.anilist.co", json!({ "query": Q })).await?;
+    let of = |k: &str| d["data"][k]["media"].as_array().cloned().unwrap_or_default();
+    let (mut shows, mut films) = (of("now"), of("filmnow"));
+    // What is talked about now leads; the rest of the row is made of the well known.
+    shows.truncate(24);
+    for k in ["top", "top2"] { shows.extend(of(k)); }
+    films.extend(of("film"));
+    let mut ids: Vec<u64> = shows.iter().chain(&films).filter_map(|m| m["id"].as_u64()).collect();
+    ids.sort(); ids.dedup();
+    // The add-ons speak IMDb's numbers.
+    let mut imdb: HashMap<u64, String> = HashMap::new();
+    for part in futures::future::join_all(ids.chunks(90).map(|c| post("https://arm.haglund.dev/api/v2/ids", Value::Array(c.iter().map(|i| json!({ "anilist": i })).collect())))).await {
+        for e in part?.as_array()? { if let (Some(a), Some(i)) = (e["anilist"].as_u64(), e["imdb"].as_str()) { imdb.insert(a, i.into()); } }
+    }
+    let row = |list: &[Value], ty: &str| {
+        let mut out: Vec<(Found, i64)> = vec![];
+        for m in list {
+            let Some(id) = m["id"].as_u64().and_then(|i| imdb.get(&i)).filter(|i| i.starts_with("tt")) else { continue };
+            let year = m["startDate"]["year"].as_i64().unwrap_or(9999);
+            let name = m["title"]["english"].as_str().or(m["title"]["romaji"].as_str()).unwrap_or_default();
+            let name = if ty == "series" { whole(name) } else { name.to_string() };
+            // Seasons of one series are one card, which looks like the first of them.
+            let new = Found { ty: ty.into(), id: id.clone(), name, poster: s(&m["coverImage"], "extraLarge"), year: if year < 9999 { year.to_string() } else { String::new() }, ..Default::default() };
+            match out.iter_mut().find(|f| f.0.id == *id) { Some(f) => if year < f.1 { *f = (new, year); }, None => out.push((new, year)) }
+        }
+        out.into_iter().map(|f| f.0).take(60).collect::<Vec<_>>()
+    };
+    let v = [row(&shows, "series"), row(&films, "movie")];
+    v.iter().all(|r| r.len() >= 10).then_some(v)
+}
+/// The same from JustWatch, should AniList be away: cartoons that a Japanese studio only had a share in stay out, but for a few that belong.
+async fn anime_market(films: bool) -> Vec<Found> {
     const Q: &str = "query A($c:Country!,$l:Language!,$f:TitleFilter){popularTitles(country:$c,first:90,filter:$f){edges{node{objectType content(country:$c,language:$l){title productionCountries originalReleaseYear posterUrl(profile:S332) externalIds{imdbId}}}}}}";
     const ALSO: [&str; 6] = ["tt12343534", "tt21209876", "tt0214341", "tt0347149", "tt0113568", "tt0318871"];
     let Some(mut d) = ask(Q, json!({ "c": "US", "l": tongue(), "f": { "genres": ["ani"], "productionCountries": ["JP"], "objectTypes": [if films { "MOVIE" } else { "SHOW" }] } })).await else { return vec![] };

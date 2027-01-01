@@ -351,7 +351,7 @@ impl App {
                     for j in 0..4 { let u = (cw - 14. - 15.) / 4.; self.g.fill(r(a.x + 7. + j as f32 * (u + 5.), a.y + 40., u, 19.), 4., raw(up)); }
                     self.g.stroke(a, 12., C(0xffffff, if on { 1. } else if self.hov(a) { 0.5 } else { 0.14 }), if on { 2.5 } else { 1. });
                     self.g.text(name, r(a.x, a.bottom() + 3., cw, 22.), t(12.5, W::Bold, if on { HI } else { MUTED }).center());
-                    self.hit(r(a.x, a.y, cw, 92.), move |a| { a.mark(); a.cfg.theme = id.into(); (a.cfg.paint, a.cfg.accent) = (p, acc); a.save_cfg(); crate::apply_theme(a); });
+                    self.hit(r(a.x, a.y, cw, 92.), move |a| a.turn_page(move |a| { a.mark(); a.cfg.theme = id.into(); (a.cfg.paint, a.cfg.accent) = (p, acc); a.save_cfg(); crate::apply_theme(a); }));
                 }
                 y += READY.len().div_ceil(3) as f32 * 98. + 6.;
                 let back = if l.glow { 3 } else { l.back };

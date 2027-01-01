@@ -1,10 +1,10 @@
 //! Pages. Everything is laid out right to left, with the navigation rail on the right.
-use crate::{app::*, ar, gfx::*, icons, model::*};
+use crate::{app::*, ar, gfx::*, icons, lang, model::*};
 use std::rc::Rc;
 use stremio_core::{
     models::{common::Loadable, calendar, catalog_with_filters::Selected as CatSel, library_with_filters::Sort},
     runtime::msg::{Action, ActionCatalogWithFilters, ActionCtx, ActionLibraryWithFilters, ActionLoad, ActionMetaDetails},
-    types::{addon::Descriptor, profile::Settings, rating::Rating, resource::MetaItemPreview},
+    types::{addon::Descriptor, profile::Settings, resource::MetaItemPreview},
 };
 
 impl App {
@@ -67,7 +67,14 @@ impl App {
     }
     pub fn row_h(&self) -> f32 { self.poster_h() + if self.cfg.look.air == 2 { 132. } else { 104. } }
     /// Titles that take turns at the top of the home page.
-    pub fn hero_pick(&self) -> Vec<Rc<Card>> { (0..4).flat_map(|i| self.rows.iter().take(2).filter_map(move |r| r.cards.get(i).cloned())).filter(|c| c.bg.is_some()).collect() }
+    pub fn hero_pick(&self) -> Vec<Rc<Card>> {
+        let all: Vec<Rc<Card>> = (0..8).flat_map(|i| self.rows.iter().take(2).filter_map(move |r| r.cards.get(i).cloned())).filter(|c| c.bg.is_some()).collect();
+        let good: Vec<Rc<Card>> = all.iter().filter(|c| {
+            let d = c.desc.trim();
+            !d.is_empty() && !d.eq_ignore_ascii_case("plot unknown.") && !c.rating.is_empty()
+        }).take(8).cloned().collect();
+        if good.len() >= 2 { good } else { all.into_iter().take(8).collect() }
+    }
     fn hero_view(&mut self, a: R, off: f32) {
         if a.bottom() < 0. { return }
         let pick = self.hero_pick();
@@ -79,21 +86,31 @@ impl App {
         if n + 1 < pick.len() && let Some(u) = &pick[n + 1].bg { let _ = self.img.get(u, px); }
         let framed = a.x > 0.;
         let k = self.anim(key("hero", self.hero), 1.);
-        if let Some((b, f)) = c.bg.as_ref().and_then(|u| self.img.get(u, px)) {
+        let hero_bg = info.as_ref().map(|i| &i.bg).filter(|b| !b.is_empty()).or(c.bg.as_ref());
+        // Across the window the picture goes out of focus towards the bottom and then into the page itself: no edge anywhere.
+        let end = a.bottom();
+        if !framed { self.g.melt(a, a.y + a.h * 0.6, end); }
+        if let Some((b, f)) = hero_bg.and_then(|u| self.img.get(u, px)) {
+            if !framed {
+                if let Some((s, fs)) = hero_bg.and_then(|u| self.img.soon(u, crate::img::SOFT)) { self.g.image(&s, a, 0., fs.min(f).min(k), true); if fs < 1. { self.animating = true; } }
+                self.g.melt(a, a.y + a.h * 0.42, a.y + a.h * 0.78);
+            }
             self.mood_want = Some(b.tint);
             // The picture comes to rest from a little closer.
             let e = (self.hero_at.elapsed().as_secs_f32() / 1.5).min(1.);
             let z = if self.cfg.look.settle && self.cfg.motion && !framed { 0.035 * (1. - e).powi(3) } else { 0. };
             if z > 0.0006 { self.clip(a); self.g.image(&b, r(a.x - a.w * z, a.y - a.h * z, a.w * (1. + 2. * z), a.h * (1. + 2. * z)), 0., f.min(k), true); self.unclip(); self.animating = true; }
             else { self.g.image(&b, a, if framed { 26. } else { 0. }, f.min(k), true); }
+            if !framed { self.g.unfade(); }
             if f < 1. { self.animating = true; }
         }
         self.g.grad(a, C(BG.0, 0.25), C(BG.0, 0.), false);
-        self.g.grad(r(a.x, a.y + a.h * 0.35, a.w, a.h * 0.65 + 1.), C(BG.0, 0.), BG, false);
+        self.g.grad(r(a.x, a.y + a.h * 0.35, a.w, a.h * 0.65 + 1.), C(BG.0, 0.), if framed { BG } else { C(BG.0, 0.7) }, false);
         let mid = self.cfg.look.mid;
         // Words in the middle sit on the busiest part of the picture.
         if mid { self.g.grad(r(a.x, a.y + a.h * 0.1, a.w, a.h * 0.55), C(BG.0, 0.), C(BG.0, 0.45), false); self.g.fill(r(a.x, a.y + a.h * 0.65, a.w, a.h * 0.35 + 1.), 0., C(BG.0, 0.45)); }
         if !mid { self.g.grad(r(a.x + a.w * 0.4, a.y, a.w * 0.6 + 1., a.h), C(BG.0, 0.), C(BG.0, 0.85), true); }
+        if !framed { self.g.unfade(); }
         // The words move with the rows, not with the slower picture, and fade on the way: the two never meet.
         let seen = (1. - off / 300.).clamp(0., 1.);
         if seen < 0.02 { return }
@@ -120,14 +137,16 @@ impl App {
         y += 92.;
         let (c1, c2) = (c.clone(), c.clone());
         if mid { right = cx + 155.; }
-        self.button(r(right - 150., y, 150., 50.), icons::PLAY, "شاهد", true, move |a| a.open(&c1.ty, &c1.id, None, true));
+        self.button(r(right - 150., y, 150., 50.), icons::PLAY, "شاهد", true, move |a| { let c = c1.clone(); a.turn_page(move |a| a.open(&c.ty, &c.id, None, true)) });
         self.button(r(right - 310., y, 150., 50.), "", "التفاصيل", false, move |a| a.open(&c2.ty, &c2.id, None, false));
         let small = self.cfg.look.thumbs && !mid && right - 330. - a.x > 520. && !self.studio;
         if small {
-            // Four at a time, the one on show among them.
-            let (tw, th, from) = (108., 61., n / 4 * 4);
-            for (j, i) in (from..(from + 4).min(pick.len())).enumerate() {
-                let q = r(a.x + 30. + (3 - j) as f32 * (tw + 10.), y - 11., tw, th);
+            // Four at a time without ever stranding a single orphan thumbnail on the last page.
+            let count = pick.len().min(4);
+            let from = if pick.len() <= 4 { 0 } else { (n / 4 * 4).min(pick.len() - 4) };
+            let (tw, th) = (108., 61.);
+            for (j, i) in (from..from + count).enumerate() {
+                let q = r(a.x + 30. + (count - 1 - j) as f32 * (tw + 10.), y - 11., tw, th);
                 let e = self.anim(key("herothumb", i), (i == n || self.hov(q)) as u8 as f32);
                 let q = r(q.x, q.y - 4. * e, tw, th);
                 self.g.fill(q, 10., C(0x17171a, 1.));
@@ -252,17 +271,52 @@ impl App {
         let (w, h) = (self.g.w - self.nav(), self.g.h);
         use stremio_core::models::library_with_filters::Selected;
         let sel = self.core.read().library.selectable.clone();
-        let load = |req| move |a: &mut App| a.core.send_to(CoreField::Library, Action::Load(ActionLoad::LibraryWithFilters(Selected { request: Clone::clone(&req) })));
+        let load = |req| move |a: &mut App| {
+            a.lib_favs = false;
+            a.core.send_to(CoreField::Library, Action::Load(ActionLoad::LibraryWithFilters(Selected { request: Clone::clone(&req) })));
+        };
         let cards = self.lib.clone();
-        if cards.is_empty() && sel.types.len() <= 1 { self.empty(icons::LIBRARY, "مكتبتك فاضية", "أضف أفلامك ومسلسلاتك من زر الإضافة في صفحة العمل، وتلقاها هنا"); return }
+        if cards.is_empty() && sel.types.len() <= 1 && self.favs.is_empty() && !self.lib_favs {
+            self.empty(icons::LIBRARY, "مكتبتك فاضية", "أضف أفلامك ومسلسلاتك من زر الإضافة في صفحة العمل، وتلقاها هنا");
+            return;
+        }
         let mut x = w - 40.;
-        for ty in &sel.types { x = self.pill(x, 82., ty.r#type.as_deref().map(ty_ar).unwrap_or("الكل"), ty.selected, load(ty.request.clone())); }
+        for ty in &sel.types {
+            x = self.pill(x, 82., ty.r#type.as_deref().map(ty_ar).unwrap_or("الكل"), !self.lib_favs && ty.selected, load(ty.request.clone()));
+        }
         x -= 20.;
         for s in &sel.sorts {
             let l = match s.sort { Sort::LastWatched => "آخر مشاهدة", Sort::Name => "أ - ي", Sort::NameReverse => "ي - أ", Sort::TimesWatched => "الأكثر مشاهدة", Sort::Watched => "شاهدته", Sort::NotWatched => "ما شاهدته" };
-            x = self.pill(x, 82., l, s.selected, load(s.request.clone()));
+            x = self.pill(x, 82., l, !self.lib_favs && s.selected, load(s.request.clone()));
+            if matches!(s.sort, Sort::LastWatched) {
+                x = self.pill(x, 82., "المفضلة", self.lib_favs, |a| { a.lib_favs = true; a.scroll_by("Library", -1e9); });
+            }
         }
-        if self.grid("Library", &cards, r(0., 130., w, h - 130.)) && sel.next_page.is_some() { self.core.send_to(CoreField::Library, Action::LibraryWithFilters(ActionLibraryWithFilters::LoadNextPage)); }
+        if !self.lib_favs {
+            if self.grid("Library", &cards, r(0., 130., w, h - 130.)) && sel.next_page.is_some() {
+                self.core.send_to(CoreField::Library, Action::LibraryWithFilters(ActionLibraryWithFilters::LoadNextPage));
+            }
+        } else {
+            if self.favs.is_empty() {
+                self.empty(icons::HEART, "المفضلة فاضية", "اضغط على القلب داخل أي فيلم أو مسلسل لإضافته هنا");
+                return;
+            }
+            let fav_cards: Rc<Vec<Rc<Card>>> = {
+                let c = self.core.read();
+                Rc::new(self.favs.iter().map(|f| {
+                    let l = c.ctx.library.items.get(&f.id);
+                    Rc::new(Card {
+                        id: f.id.clone(), ty: f.ty.clone(), name: f.name.clone(),
+                        poster: f.poster.clone().or_else(|| f.id.starts_with("tt").then(|| format!("https://images.metahub.space/poster/medium/{}/img", f.id))),
+                        bg: f.bg.clone(), info: f.year.clone(), rating: f.rating.clone(), aspect: 0.675,
+                        watched: l.is_some_and(|l| l.watched()),
+                        progress: l.filter(|l| l.state.time_offset > 0).map_or(0., |l| l.progress() as f32 / 100.),
+                        ..Default::default()
+                    })
+                }).collect())
+            };
+            self.grid("Library", &fav_cards, r(0., 130., w, h - 130.));
+        }
     }
     pub fn search_page(&mut self) {
         let (w, h) = (self.g.w - self.nav(), self.g.h);
@@ -345,42 +399,52 @@ impl App {
         let a = self.cfg.arabic.then(|| ar::get(&d.ty, &d.id)).flatten().flatten();
         let or = |x: Option<&String>, y: &str| x.filter(|s| !s.is_empty()).cloned().unwrap_or(y.to_string());
         let name = or(a.as_ref().map(|a| &a.name), &d.name);
-        let bg = d.bg.clone().or_else(|| a.as_ref().map(|a| a.bg.clone()).filter(|b| !b.is_empty()));
+        let bg = a.as_ref().map(|a| a.bg.clone()).filter(|b| !b.is_empty()).or_else(|| d.bg.clone());
         let full = r(0., 0., self.g.w, h);
         if let Some((b, f)) = bg.and_then(|u| self.img.get(&u, 1280)) { self.mood_want = Some(b.tint); self.g.image(&b, full, 0., f * 0.8, true); if f < 1. { self.animating = true; } }
         self.g.grad(full, C(BG.0, 0.2), C(BG.0, 0.93), false);
         self.g.grad(r(w * 0.3, 0., w * 0.7 + self.nav(), h), C(BG.0, 0.), C(BG.0, 0.8), true);
-        // Episodes run along the bottom in some designs; sources always use the side panel.
-        let strip = self.cfg.look.strip && !self.show_src && (d.ty != "movie") && (!d.eps.is_empty() || !d.ready);
-        let floor = if strip { 246. + self.pad() } else { 0. };
-        // A film's sources come with the play button, unless wanted at once.
-        let aside = !d.eps.is_empty() || self.show_src || self.cfg.src_first || d.failed || (!d.ready && d.ty != "movie");
-        let panel = if strip || !aside { 0. } else { (w * 0.38).clamp(340., 470.) };
+        // Episodes always render as a full-width grid below the hero; sources use the side panel.
+        let grid_eps = !self.show_src && d.ty != "movie" && (!d.eps.is_empty() || (!d.ready && !d.failed));
+        let aside = self.show_src || (d.eps.is_empty() && self.cfg.src_first) || d.failed;
+        let panel = if !aside { 0. } else { (w * 0.38).clamp(340., 470.) };
         let right = w - 44.;
-        let tw = (w - panel - 110.).min(640.);
+        let tw = (w - panel - 110.).min(680.);
         let x = right - tw;
-        let area = r(panel + 40., 0., w - panel - 40., h - floor);
+        let area = r(if panel > 0. { panel + 40. } else { 0. }, 0., w - if panel > 0. { panel + 40. } else { 0. }, h);
         let off = self.scroll("det", area, self.det_len, false);
         // Rows further down need a calmer background.
-        self.g.fill(full, 0., C(BG.0, 0.72 * (off / 400.).min(1.)));
-        let mut y = if strip { (h * 0.12).max(84.) } else { (h * 0.2).max(90.) } - off;
+        self.g.fill(full, 0., C(BG.0, 0.78 * (off / 360.).min(1.)));
+        let mut y = (h * 0.18).max(90.) - off;
         self.clip(area);
         let logo = self.logo_of(&d.ty, &d.id, d.logo.as_ref());
-        // The strip leaves less height; the play button has to stay in sight.
-        let tight = strip && h - floor < 540.;
-        let ah = if tight { 104. } else { 146. };
+        let ah = 146.;
         let art = self.title_art(&d.id, logo, r(right - 420f32.min(tw), y - 20., 420f32.min(tw), ah), 1.);
         if art { y += ah - 6.; } else { y += self.g.text(&name, r(x, y, tw, 160.), t(54., W::Black, HI).lines(2)) + 8.; }
         if a.is_some() && d.name != name && !d.name.is_empty() { self.g.text(&if art { format!("{name}  ·  {}", d.name) } else { d.name.clone() }, r(x, y, tw, 28.), t(17., W::Medium, DIM).body()); y += 30.; }
-        let meta: Vec<String> = [d.year.clone(), d.runtime.clone(), if d.rating.is_empty() { String::new() } else { format!("★ {}", d.rating) }].into_iter().filter(|s| !s.is_empty()).collect();
+        let scores = if d.ready && self.mdblist.0 == d.id { self.mdblist.1.clone() } else { vec![] };
+        let meta: Vec<String> = [d.year.clone(), d.runtime.clone(), if d.rating.is_empty() || scores.iter().any(|s| s.source == "imdb") { String::new() } else { format!("★ {}", d.rating) }].into_iter().filter(|s| !s.is_empty()).collect();
         self.g.text(&meta.join("  ·  "), r(x, y, tw, 28.), t(17., W::Bold, HI));
         y += 36.;
+        if !scores.is_empty() {
+            // The mark of each site and its number, without boxes around them.
+            let mut mx = right;
+            for sc in &scores {
+                let size = if matches!(sc.source.as_str(), "imdb" | "mal") { 32. } else { 21. };
+                let vw = self.g.measure(&sc.value, 90., t(16., W::Bold, HI).verbatim()).0 + 2.;
+                if mx - size - 8. - vw < x { break; }
+                self.g.icon(sc.mark(), mx - size / 2., y + 13., size, raw(0xffffff), true);
+                self.g.text(&sc.value, r(mx - size - 8. - vw, y, vw, 26.), t(16., W::Bold, HI).mid().verbatim());
+                mx -= size + 8. + vw + 22.;
+            }
+            y += 40.;
+        }
         let genres = a.as_ref().map(|a| a.genres.clone()).filter(|g| !g.is_empty()).unwrap_or_else(|| d.genres.iter().map(|g| tr(g)).collect());
         let mut gx = right;
         for g in genres.iter().take(4) { gx = self.pill(gx, y, g, false, |_| {}); }
         if !genres.is_empty() { y += 50.; }
         let desc = or(a.as_ref().map(|a| &a.desc), &d.desc);
-        y += self.g.text(&desc, r(x, y, tw, 190.), t(17., W::Medium, C(0xdcdce0, 1.)).body().lines(if tight { 2 } else if strip { 3 } else { 6 })) + 20.;
+        y += self.g.text(&desc, r(x, y, tw, 190.), t(17., W::Medium, C(0xdcdce0, 1.)).body().lines(5)) + 20.;
         // Main actions
         let label = match (d.ty.as_str(), self.det_resume(&d)) {
             ("movie", _) if d.offset > 0 => "أكمل المشاهدة".to_string(),
@@ -390,42 +454,47 @@ impl App {
         let bw = self.g.measure(&label, 400., t(20., W::Black, HI)).0 + 90.;
         let play_hover = self.hov(r(right - bw, y, bw, 54.));
         if play_hover && let Some(v) = if d.eps.is_empty() { Some(d.id.clone()) } else { self.det_next(&d) } { self.intend(&v); }
-        self.button(r(right - bw, y, bw, 54.), icons::PLAY, &label, true, |a| a.play(None));
+        self.button(r(right - bw, y, bw, 54.), icons::PLAY, &label, true, |a| a.turn_page(|a| a.play(None)));
         let mut bx = right - bw - 64.;
         if let Some(tr) = d.trailer.clone() { self.button(r(bx, y, 54., 54.), icons::FILM, "", false, move |a| a.play_raw(tr.clone(), "الإعلان".into())); bx -= 64.; }
         self.button(r(bx, y, 54., 54.), if d.in_library { icons::CHECK } else { icons::PLUS }, "", d.in_library, |a| a.toggle_library());
         bx -= 64.;
+        // Liquid-glass Heart button for Favorites (matches Film, Plus/Check, and Eye).
+        let is_fav = self.is_fav(&d.id);
+        self.button(r(bx, y, 54., 54.), icons::HEART, "", is_fav, |a| a.toggle_fav());
+        bx -= 64.;
         let w8 = d.watched;
         self.button(r(bx, y, 54., 54.), icons::EYE, "", false, move |a| { a.core.send_to(CoreField::MetaDetails, Action::MetaDetails(ActionMetaDetails::MarkAsWatched(!w8))); a.say(if w8 { "أزلنا علامة المشاهدة" } else { "تم تعليمه كمشاهَد" }); });
         bx -= 64.;
-        if self.core.read().ctx.profile.auth.is_some() {
-            let l = d.liked;
-            self.button(r(bx, y, 54., 54.), icons::HEART, "", l, move |a| a.core.send_to(CoreField::MetaDetails, Action::MetaDetails(ActionMetaDetails::Rate((!l).then_some(Rating::Liked)))));
-        }
         if d.eps.is_empty() && !self.cfg.src_first && !d.srcs.is_empty() {
-            bx -= if self.core.read().ctx.profile.auth.is_some() { 64. } else { 0. };
             let on = self.show_src;
             self.button(r(bx, y, 54., 54.), icons::LIST, "", on, move |a| a.show_src = !on);
         }
         y += 78.;
         let cast = a.as_ref().map(|a| a.cast.clone()).filter(|c| !c.is_empty()).unwrap_or(d.cast.clone());
-        if !cast.is_empty() && !strip && (!self.cfg.cast || self.extra.id == d.id && self.extra.cast.is_empty()) {
+        if !cast.is_empty() && !grid_eps && (!self.cfg.cast || self.extra.id == d.id && self.extra.cast.is_empty()) {
             self.g.text("طاقم العمل", r(x, y, tw, 26.), t(15., W::Bold, DIM));
             self.g.text(&cast.iter().take(6).map(|n| format!("{n}\u{200f}")).collect::<Vec<_>>().join(crate::lang::comma()), r(x, y + 26., tw, 60.), t(16., W::Medium, MUTED).body().lines(2));
             y += 96.;
         }
         if d.srcs.first().is_some_and(|s| s.playable) { let s = d.srcs[0].clone(); self.warm_source(&s, play_hover && self.cfg.preload == 0); }
         self.det = d;
-        y += self.title_rows(y, area.x - 40., w);
+        self.load_mdblist();
+        let row_l = if panel > 0. { panel } else { 0. };
+        // "Watch on" offers sit above the Episodes section (like Image 5).
+        y += self.offers_row(y, row_l, w);
+        if grid_eps {
+            y += self.episodes_grid(y, w, area);
+        }
+        y += self.title_rows(y, row_l, w, false);
         self.det_len = y + off - area.y + 40. + self.pad();
         self.unclip();
-        if strip { return self.episode_strip(h - floor + 6., w) }
         if !aside { return }
-        // Left panel
+        // Left panel (for Sources or failure state)
         let p = r(20., 84., panel, h - 104. - self.pad());
         self.sheet(p, 20., C(0x0b0b0d, 0.82));
         if self.det.failed { self.g.text("تعذّر تحميل البيانات", p, t(18., W::Bold, MUTED).center().mid()); }
-        else if self.det.eps.is_empty() || self.show_src { self.sources(p); } else { self.episodes(p); }
+        else { self.sources(p); }
     }
     fn det_next(&self, d: &Det) -> Option<String> { let (s, n) = self.det_resume(d)?; d.eps.iter().find(|e| e.season == s && e.ep == n).map(|e| e.id.clone()) }
     fn det_resume(&self, d: &Det) -> Option<(u32, u32)> {
@@ -502,7 +571,7 @@ impl App {
             } else if now || ready || (i == 0 && s.playable && !playing && !self.cfg.by_speed) {
                 let b = r(if tidy { a.x + 12. } else { a.right() - 92. }, a.y + 10., 80., 24.);
                 self.g.fill(b, 12., ACC);
-                self.g.text(if now { "يعمل الآن" } else if ready { "جاهز" } else if only == 0 && s.res == self.cfg.quality { "الأنسب" } else { "الأسرع" }, b, t(12.5, W::Black, ONA).center().mid());
+                self.g.text(if now { "يعمل الآن" } else if ready { "جاهز" } else if only == 0 && s.res == self.want_quality() { "الأنسب" } else { "الأسرع" }, b, t(12.5, W::Black, ONA).center().mid());
             } else if !tidy { self.g.text(&s.addon, r(a.right() - 142., a.y + 8., 128., 24.), t(12.5, W::Medium, DIM).body()); }
             if !tidy {
                 self.g.text(&s.desc, r(a.x + 16., a.y + 34., a.w - 76., a.h - 40.), st);
@@ -541,6 +610,187 @@ impl App {
         self.load_details(&ty, &m, Some(id.into()));
         self.show_src = true;
     }
+    /// Full-width Episodes section (4-5 column grid or list, matching modern streaming layout).
+    fn episodes_grid(&mut self, y0: f32, w: f32, clip: R) -> f32 {
+        let mut y = y0 + 12.;
+        if !self.det.ready {
+            self.g.spinner(w / 2., y + 60., 20., self.t0.elapsed().as_secs_f32());
+            self.animating = true;
+            return 140.;
+        }
+        let seasons = self.det.seasons.clone();
+        let eps: Vec<Rc<Ep>> = self.det.eps.iter().filter(|e| e.season == self.season).cloned().collect();
+        let yr = eps.first().and_then(|e| e.date).map(|d| d.format("%Y").to_string()).unwrap_or_default();
+        let count = lang::pick(format!("{} حلقة", eps.len()), format!("{} {}", eps.len(), if eps.len() == 1 { "episode" } else { "episodes" }));
+        let ep_count = if yr.is_empty() { count } else { format!("{count} · {yr}") };
+
+        // Header: "الحلقات" on the right, Grid/List toggle + Season pills on the left/below.
+        self.g.text("الحلقات", r(44., y, w - 88., 34.), t(25., W::Black, HI));
+        self.g.text(&ep_count, r(44., y + 34., w - 88., 22.), t(13.5, W::Bold, DIM).verbatim());
+
+        // Grid / List toggle pills on the left of the header.
+        let mut tx = 44.;
+        let g_on = self.ep_grid;
+        let gl = r(tx, y + 6., 74., 34.);
+        let gh = self.hov(gl) as u8 as f32;
+        self.g.fill(gl, 17., if g_on { ACC } else { C(0xffffff, 0.08 + 0.08 * gh) });
+        self.g.text("شبكة", gl, t(13.5, W::Bold, if g_on { ONA } else { HI }).center().mid());
+        self.hit(gl, |a| a.ep_grid = true);
+        tx = gl.right() + 8.;
+        let ll = r(tx, y + 6., 74., 34.);
+        let lh = self.hov(ll) as u8 as f32;
+        self.g.fill(ll, 17., if !g_on { ACC } else { C(0xffffff, 0.08 + 0.08 * lh) });
+        self.g.text("قائمة", ll, t(13.5, W::Bold, if !g_on { ONA } else { HI }).center().mid());
+        self.hit(ll, |a| a.ep_grid = false);
+        y += 66.;
+
+        // Wrapped season selector pills.
+        if seasons.len() > 1 {
+            let mut sx = w - 44.;
+            for s in seasons {
+                let lbl = crate::lang::season(s);
+                let pw = self.g.measure(&lbl, 220., t(14., W::Bold, HI).verbatim()).0 + 30.;
+                if sx - pw < 44. { sx = w - 44.; y += 42.; }
+                let b = r(sx - pw, y, pw, 34.);
+                let on = s == self.season;
+                let hv = self.hov(b) as u8 as f32;
+                self.g.fill(b, 17., if on { ACC } else { C(0xffffff, 0.08 + 0.08 * hv) });
+                self.g.text(&lbl, b, t(14., W::Bold, if on { ONA } else { HI }).center().mid().verbatim());
+                self.hit(b, move |a| { a.season = s; });
+                sx = b.x - 8.;
+            }
+            y += 48.;
+        }
+
+        let names = if self.cfg.arabic { ar::episodes(&self.det.id) } else { Default::default() };
+        let spoil = self.core.read().ctx.profile.settings.hide_spoilers;
+        let now = chrono::Utc::now();
+
+        if self.ep_grid {
+            let gap = 16.;
+            let cols = ((w - 88. + gap) / (235. + gap)).floor().clamp(2., 5.) as usize;
+            let cw = (w - 88. - gap * (cols - 1) as f32) / cols as f32;
+            let th = (cw * 0.56).round();
+            let ch = th + 106.;
+            let rows = eps.len().div_ceil(cols);
+            for (i, e) in eps.iter().enumerate() {
+                let (col, row) = (i % cols, i / cols);
+                let cx = w - 44. - cw - col as f32 * (cw + gap);
+                let cy = y + row as f32 * (ch + 16.);
+                let card = r(cx, cy, cw, ch);
+                if card.bottom() < clip.y || card.y > clip.bottom() { continue; }
+                let hv = self.hov(card);
+                if !soon_at(e.date) { self.ep_seen(&e.id); }
+                if hv && !soon_at(e.date) { self.intend(&e.id); }
+                let n = names.get(&e.id);
+                let title = n.map(|n| n.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| e.name.clone());
+                let desc = n.map(|n| n.desc.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| e.desc.clone());
+                let hide = spoil && !e.watched;
+
+                // 16:9 Thumbnail
+                let thumb = r(cx, cy, cw, th);
+                self.g.fill(thumb, 12., C(0x18181d, 1.));
+                if !hide { self.thumb(n.map(|n| n.thumb.clone()), e.thumb.clone(), thumb, 12., (cw * self.g.scale).ceil() as u32); }
+                self.g.grad(r(thumb.x, thumb.y + thumb.h * 0.45, thumb.w, thumb.h * 0.55), C(0, 0.), C(0, 0.72), false);
+                if hv {
+                    self.g.fill(thumb, 12., C(0, 0.35));
+                    self.g.stroke(thumb, 12., C(0xffffff, 0.45), 1.5);
+                    self.g.circle(thumb.x + thumb.w / 2., thumb.y + thumb.h / 2., 22., ACC);
+                    self.g.icon(icons::PLAY, thumb.x + thumb.w / 2. + 1., thumb.y + thumb.h / 2., 20., ONA, true);
+                }
+
+                // Episode number badge (top-right of thumb)
+                let num = e.ep.to_string();
+                let nw = self.g.measure(&num, 60., t(12., W::Black, HI).verbatim()).0 + 14.;
+                let nb = r(thumb.right() - nw - 8., thumb.y + 8., nw, 22.);
+                self.g.fill(nb, 8., raw(0).a(0.72));
+                self.g.text(&num, nb, t(12., W::Black, raw(0xffffff)).center().mid().verbatim());
+
+                // Watched badge or progress bar (bottom-left of thumb)
+                if e.watched {
+                    let wb = r(thumb.x + 8., thumb.bottom() - 28., 96., 22.);
+                    self.g.fill(wb, 8., raw(0x064e3b).a(0.85));
+                    self.g.text("تمت المشاهدة", wb, t(11., W::Bold, raw(0x6ee7b7)).center().mid());
+                } else if e.progress > 0. {
+                    let pb = r(thumb.x + 10., thumb.bottom() - 10., thumb.w - 20., 4.);
+                    self.g.fill(pb, 2., raw(0).a(0.6));
+                    let bw = (pb.w * e.progress).clamp(6., pb.w);
+                    self.g.fill(r(pb.right() - bw, pb.y, bw, 4.), 2., ACC);
+                }
+
+                // Text below thumbnail: Title, E{ep} · date, 2-line synopsis.
+                let ty_y = thumb.bottom() + 8.;
+                self.g.text(&title, r(cx, ty_y, cw, 24.), t(15., W::Black, if e.watched { MUTED } else { HI }).verbatim());
+                let soon = e.date.is_some_and(|d| d > now);
+                let dt = e.date.map(|d| if soon { crate::lang::airs(date_ar(d)) } else { date_ar(d) }).unwrap_or_default();
+                // Beginning with a word of the language, so that number and date keep their places.
+                let sub = crate::lang::pick(format!("الحلقة {}", e.ep), format!("Episode {}", e.ep));
+                let sub = if dt.is_empty() { sub } else { format!("{sub}  ·  {dt}") };
+                self.g.text(&sub, r(cx, ty_y + 24., cw, 20.), t(12., W::Bold, DIM).body().verbatim());
+                if !hide {
+                    self.g.text(&desc, r(cx, ty_y + 46., cw, 44.), t(12.5, W::Medium, MUTED).body().lines(2).verbatim());
+                }
+
+                let id = e.id.clone();
+                self.hit(card, move |a| a.play(Some(id.clone())));
+
+                // Hover quick actions on top-left of thumbnail: Watched toggle & Sources picker.
+                if hv {
+                    let c1 = r(thumb.x + 8., thumb.y + 8., 28., 28.);
+                    self.g.fill(c1, 8., if e.watched { ACC } else { raw(0).a(0.7) });
+                    self.g.icon(icons::CHECK, c1.x + 14., c1.y + 14., 15., if e.watched { ONA } else { raw(0xffffff) }, false);
+                    let (id1, w8) = (e.id.clone(), e.watched);
+                    self.hit(c1, move |a| a.mark_watched(&id1, !w8));
+
+                    let c2 = r(c1.right() + 6., thumb.y + 8., 28., 28.);
+                    self.g.fill(c2, 8., raw(0).a(0.7));
+                    self.g.icon(icons::LIST, c2.x + 14., c2.y + 14., 15., raw(0xffffff), false);
+                    let id2 = e.id.clone();
+                    self.hit(c2, move |a| a.pick_source(&id2));
+                }
+            }
+            y += rows as f32 * (ch + 16.) + 18.;
+        } else {
+            let rh = 104.;
+            for e in &eps {
+                let a = r(44., y, w - 88., rh - 10.);
+                y += rh;
+                if a.bottom() < clip.y || a.y > clip.bottom() { continue; }
+                let hv = self.hov(a);
+                if !soon_at(e.date) { self.ep_seen(&e.id); }
+                if hv && !soon_at(e.date) { self.intend(&e.id); }
+                let n = names.get(&e.id);
+                let title = n.map(|n| n.name.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| e.name.clone());
+                let desc = n.map(|n| n.desc.clone()).filter(|n| !n.is_empty()).unwrap_or_else(|| e.desc.clone());
+                let hide = spoil && !e.watched;
+                self.g.fill(a, 14., C(0xffffff, if hv { 0.1 } else { 0.045 }));
+                let th = r(a.right() - 156., a.y + 8., 146., 78.);
+                self.g.fill(th, 10., C(0x18181d, 1.));
+                if !hide { self.thumb(n.map(|n| n.thumb.clone()), e.thumb.clone(), th, 10., 300); }
+                if hv { self.g.fill(th, 10., C(0, 0.45)); self.g.icon(icons::PLAY, th.x + 73., th.y + 39., 26., WHITE, true); }
+                if e.progress > 0. { let bw = (th.w - 12.) * e.progress; self.g.fill(r(th.right() - 6. - bw, th.bottom() - 8., bw, 3.), 1.5, ACC); }
+                let soon = e.date.is_some_and(|d| d > now);
+                let tx = r(a.x + 100., a.y + 10., a.w - 270., 26.);
+                self.g.text(&format!("{}. {title}", e.ep), tx, t(16., W::Black, if e.watched { MUTED } else { HI }).verbatim());
+                self.g.text(&e.date.map(|d| if soon { crate::lang::airs(date_ar(d)) } else { date_ar(d) }).unwrap_or_default(), r(tx.x, tx.y + 26., tx.w, 20.), t(12.5, W::Medium, DIM).body().verbatim());
+                if !hide { self.g.text(&desc, r(tx.x, tx.y + 46., tx.w, 34.), t(13., W::Medium, MUTED).body().lines(2).verbatim()); }
+                let id = e.id.clone();
+                self.hit(a, move |a| a.play(Some(id.clone())));
+                let c1 = r(a.x + 14., a.y + 28., 36., 36.);
+                if e.watched { self.g.circle(c1.x + 18., c1.y + 18., 12., ACC); }
+                self.g.icon(icons::CHECK, c1.x + 18., c1.y + 18., 16., if e.watched { ONA } else { C(0xffffff, if self.hov(c1) { 1. } else { 0.35 }) }, false);
+                let (id1, w8) = (e.id.clone(), e.watched);
+                self.hit(c1, move |a| a.mark_watched(&id1, !w8));
+                let c2 = r(a.x + 56., a.y + 28., 36., 36.);
+                self.g.icon(icons::LIST, c2.x + 18., c2.y + 18., 17., C(0xffffff, if self.hov(c2) { 1. } else { 0.45 }), false);
+                let id2 = e.id.clone();
+                self.hit(c2, move |a| a.pick_source(&id2));
+            }
+            y += 16.;
+        }
+        y - y0
+    }
+    #[allow(dead_code)]
     fn episodes(&mut self, p: R) {
         let seasons = self.det.seasons.clone();
         let sa = r(p.x + 10., p.y + 12., p.w - 20., 42.);
@@ -601,37 +851,298 @@ impl App {
 
     pub fn addons(&mut self) {
         let (w, h) = (self.g.w - self.nav(), self.g.h);
-        let mut x = w - 40.;
-        for (i, l) in ["المثبتة", "إضافات المجتمع"].into_iter().enumerate() { x = self.pill(x, 84., l, self.addons_tab == i as u8, move |a| { a.addons_tab = i as u8; a.scroll_by("Addons", -1e9); }); }
-        self.field(Field::AddonUrl, r(150., 80., (x - 190.).min(460.), 44.), "الصق رابط إضافة", icons::LINK);
-        self.button(r(30., 80., 110., 44.), "", "أضف", true, |a| { let u = a.texts.remove(&Field::AddonUrl).unwrap_or_default(); a.ask_addon(&u); });
-        let (list, installed): (Vec<Descriptor>, Vec<url::Url>) = {
+        let (installed_list, installed_urls, installed_ids): (Vec<Descriptor>, std::collections::HashSet<String>, std::collections::HashSet<String>) = {
             let c = self.core.read();
-            let inst = c.ctx.profile.addons.iter().map(|a| a.transport_url.clone()).collect();
-            (if self.addons_tab == 0 { c.installed_addons.catalog.clone() } else { c.remote_addons.catalog.iter().filter_map(|p| p.content.as_ref()?.ready()).flatten().cloned().collect() }, inst)
+            let urls = c.ctx.profile.addons.iter().map(|a| a.transport_url.to_string()).collect();
+            let ids = c.ctx.profile.addons.iter().map(|a| a.manifest.id.clone()).collect();
+            (c.installed_addons.catalog.clone(), urls, ids)
         };
-        let area = r(0., 138., w, h - 138.);
-        if list.is_empty() { self.g.spinner(w / 2., h / 2., 22., self.t0.elapsed().as_secs_f32()); self.animating = true; return }
-        let off = self.scroll("Addons", area, list.len() as f32 * 104. + 20. + self.pad(), false);
-        self.clip(area);
-        for (i, d) in list.into_iter().enumerate() {
-            let a = r(30., area.y + 4. + i as f32 * 104. - off, w - 70., 94.);
-            if a.bottom() < area.y || a.y > area.bottom() { continue }
-            self.g.fill(a, 16., C(0xffffff, 0.05));
-            let ic = r(a.right() - 80., a.y + 15., 64., 64.);
-            match d.manifest.logo.as_ref().and_then(|u| self.img.get(u.as_str(), 128)) { Some((b, f)) => self.g.contain(&b, ic, f, true), None => self.g.icon(icons::PUZZLE, ic.x + 32., ic.y + 32., 36., MUTED, false) }
-            let tw = a.w - 290.;
-            self.g.text(&d.manifest.name, r(a.right() - 96. - tw, a.y + 10., tw, 28.), t(19., W::Black, HI));
-            self.g.text(&d.manifest.types.iter().map(|t| ty_ar(t)).collect::<Vec<_>>().join(crate::lang::comma()), r(a.right() - 96. - tw, a.y + 38., tw, 20.), t(13., W::Bold, DIM));
-            self.g.text(d.manifest.description.as_deref().unwrap_or("").split('\n').next().unwrap_or(""), r(a.right() - 96. - tw, a.y + 60., tw, 24.), t(14., W::Medium, MUTED).body());
-            let b = r(a.x + 18., a.y + 27., 120., 40.);
-            let have = installed.contains(&d.transport_url);
-            if d.manifest.behavior_hints.configurable { let u = d.transport_url.as_str().replace("manifest.json", "configure"); self.button(r(a.x + 146., a.y + 27., 40., 40.), icons::GEAR, "", false, move |_| crate::open_url(&u)); }
-            if d.flags.protected { self.g.text("أساسية", b, t(14., W::Bold, DIM).center().mid()); }
-            else if have { let d = Rc::new(d); self.button(b, "", "حذف", false, move |a| a.modal = Modal::Ask(crate::lang::pick(format!("تحذف إضافة {}؟", d.manifest.name), format!("Remove {}?", d.manifest.name)), d.clone())); }
-            else { let u = d.transport_url.to_string(); self.button(b, "", "تثبيت", true, move |a| a.ask_addon(&u)); }
+        let inst_count = installed_list.len();
+
+        // Top bar: Browse & Installed(N) tabs, Search field, Paste manifest URL, and Adult filter.
+        let mut x = w - 36.;
+        x = self.pill(x, 78., "تصفح", self.addons_tab == 1, |a| {
+            a.addons_tab = 1;
+            a.scroll_by("Addons", -1e9);
+            if !a.addons.loaded && !a.addons.loading { a.addons_refresh(); }
+        });
+        let inst_label = format!("{}  {inst_count}", crate::lang::tl("مثبتة"));
+        let (iw, _) = self.g.measure(&inst_label, 220., t(15., W::Bold, HI).verbatim());
+        let ib = r(x - iw - 32., 78., iw + 32., 36.);
+        let ih = self.hov(ib) as u8 as f32;
+        self.g.fill(ib, 18., if self.addons_tab == 0 { ACC } else { C(0xffffff, 0.08 + 0.08 * ih) });
+        self.g.text(&inst_label, ib, t(15., W::Bold, if self.addons_tab == 0 { ONA } else { HI }).center().mid().verbatim());
+        self.hit(ib, |a| { a.addons_tab = 0; a.scroll_by("Addons", -1e9); });
+        x = ib.x - 12.;
+
+        let left_x = 36.;
+
+        // Search field + Paste manifest URL field between left_x and x.
+        let gap = (x - left_x).max(0.);
+        let sw = (gap * 0.38).clamp(160., 260.);
+        let search_r = r(x - sw, 76., sw, 40.);
+        self.field(Field::AddonSearch, search_r, "ابحث عن الإضافات", icons::SEARCH);
+        let url_avail = search_r.x - 10. - left_x - 76.;
+        if url_avail > 100. {
+            self.field(Field::AddonUrl, r(left_x + 76., 76., url_avail, 40.), "الصق رابط manifest أو stremio://", icons::LINK);
+            self.button(r(left_x, 76., 68., 40.), "", "أضف", true, |a| {
+                let u = a.texts.remove(&Field::AddonUrl).unwrap_or_default();
+                a.ask_addon(&u);
+            });
         }
-        self.unclip();
+
+        let mut top_y = 128.;
+        if self.addons_tab == 1 {
+            // Wrapped category pills.
+            let mut cx = w - 36.;
+            let mut cy = top_y;
+            let cats = self.addons.cats.clone();
+            let cur_cat = self.addons.cat.clone();
+            let mut cat_pill = |a: &mut App, label: &str, slug: String, on: bool, verbatim: bool| {
+                let st = if verbatim { t(14., W::Bold, HI).verbatim() } else { t(14., W::Bold, HI) };
+                let (pw, _) = a.g.measure(label, 220., st);
+                let bw = pw + 26.;
+                if cx - bw < 36. { cx = w - 36.; cy += 38.; }
+                let b = r(cx - bw, cy, bw, 32.);
+                let hv = a.hov(b) as u8 as f32;
+                a.g.fill(b, 16., if on { ACC } else { C(0xffffff, 0.07 + 0.08 * hv) });
+                let mut ts = t(14., W::Bold, if on { ONA } else { MUTED }).center().mid();
+                if verbatim { ts = ts.verbatim(); }
+                a.g.text(label, b, ts);
+                a.hit(b, move |a| { a.addons.cat = slug.clone(); a.addons_refresh(); });
+                cx = b.x - 8.;
+            };
+            cat_pill(self, "الكل", String::new(), cur_cat.is_empty(), false);
+            for c in cats {
+                let on = cur_cat == c.slug;
+                cat_pill(self, &c.name, c.slug, on, true);
+            }
+
+            // Sort pills row.
+            let mut sx = cx - 8.;
+            let mut sy = cy;
+            let sort_items: [(u8, &'static str, &'static str); 3] = [
+                (0, icons::STAR, "الأعلى تقييماً"),
+                (1, icons::TREND, "الأكثر صعوداً"),
+                (2, icons::SPARK, "أضيف حديثاً"),
+            ];
+            let need_w: f32 = sort_items.iter().map(|(_, _, l)| self.g.measure(l, 200., t(14., W::Bold, HI)).0 + 52.).sum::<f32>() + 16.;
+            if sx - need_w < 36. { sx = w - 36.; sy += 40.; }
+            for (idx, ic, label) in sort_items {
+                let on = self.addons.sort == idx;
+                let (lw, _) = self.g.measure(label, 200., t(14., W::Bold, HI));
+                let bw = lw + 48.;
+                let b = r(sx - bw, sy, bw, 32.);
+                let hv = self.hov(b) as u8 as f32;
+                self.g.fill(b, 16., if on { ACC } else { C(0xffffff, 0.08 + 0.08 * hv) });
+                let fg = if on { ONA } else { HI };
+                self.g.icon(ic, b.right() - 18., b.y + b.h / 2., 15., fg, on);
+                self.g.text(label, r(b.x + 12., b.y, b.w - 38., b.h), t(14., W::Bold, fg).mid());
+                self.hit(b, move |a| { if a.addons.sort != idx { a.addons.sort = idx; a.addons_refresh(); } });
+                sx = b.x - 8.;
+            }
+            top_y = sy + 44.;
+        }
+
+        let area = r(0., top_y, w, h - top_y);
+        if self.addons_tab == 1 {
+            let items = self.addons.items.clone();
+            let loading = self.addons.loading;
+            let error = self.addons.error;
+            let has_more = self.addons.has_more;
+            if items.is_empty() {
+                if loading {
+                    self.g.spinner(w / 2., area.y + area.h / 2., 22., self.t0.elapsed().as_secs_f32());
+                    self.animating = true;
+                } else if error {
+                    self.g.text("تعذّر تحميل دليل الإضافات", r(40., area.y + area.h / 2. - 46., w - 80., 34.), t(19., W::Bold, MUTED).center());
+                    self.button(r(w / 2. - 90., area.y + area.h / 2., 180., 44.), icons::REFRESH, "حاول مرة ثانية", true, |a| a.addons_refresh());
+                } else {
+                    self.g.text("ما فيه نتائج", r(40., area.y + area.h / 2. - 18., w - 80., 34.), t(19., W::Bold, MUTED).center());
+                }
+                return;
+            }
+            let expanded_id = self.addons.expanded.clone();
+            let total_h: f32 = items.iter().map(|e| if expanded_id.as_deref() == Some(e.uuid.as_str()) { 166. } else { 108. } + 10.).sum::<f32>() + if loading { 60. } else { 20. } + self.pad();
+            let off = self.scroll("Addons", area, total_h, false);
+            if has_more && !loading && off + area.h >= total_h - 320. { self.addons_more(); }
+            self.clip(area);
+            let mut y = area.y + 4. - off;
+            for e in items {
+                let exp = expanded_id.as_deref() == Some(e.uuid.as_str());
+                let ch = if exp { 166. } else { 108. };
+                let a = r(36., y, w - 72., ch);
+                y += ch + 10.;
+                if a.bottom() < area.y || a.y > area.bottom() { continue; }
+                let hv = self.hov(a);
+                self.g.fill(a, 16., C(0xffffff, if hv { 0.075 } else { 0.048 }));
+                self.g.stroke(a, 16., C(0xffffff, if hv { 0.16 } else { 0.08 }), 1.);
+
+                // Right-side icon tile.
+                let ic = r(a.right() - 74., a.y + 24., 56., 56.);
+                self.g.fill(ic, 14., C(0xffffff, 0.06));
+                match e.logo.as_deref().and_then(|u| self.img.get(u, 112)) {
+                    Some((b, f)) => self.g.contain(&b, ic.grow(-4.), f, true),
+                    None => self.g.icon(icons::PUZZLE, ic.x + 28., ic.y + 28., 30., MUTED, false),
+                }
+
+                // Left-side action button + chevron.
+                let have = installed_ids.contains(&e.id) || installed_urls.contains(&e.manifest_url);
+                let busy = self.addons.installing.contains(&e.manifest_url);
+                let chev = r(a.x + 12., a.y + 34., 30., 36.);
+                let chv = self.hov(chev);
+                self.g.icon(if exp { icons::DOWN } else { icons::FORWARD }, chev.x + 15., chev.y + 18., 16., if chv { HI } else { DIM }, false);
+                let uuid_t = e.uuid.clone();
+                self.hit(chev, move |a| {
+                    if a.addons.expanded.as_deref() == Some(uuid_t.as_str()) { a.addons.expanded = None; }
+                    else { a.addons.expanded = Some(uuid_t.clone()); }
+                });
+                let btn = r(chev.right() + 6., a.y + 33., 112., 38.);
+                if have {
+                    self.g.fill(btn, 19., ACC.a(0.18));
+                    self.g.stroke(btn, 19., ACC.a(0.35), 1.);
+                    self.g.text("مثبتة", btn, t(14., W::Bold, HI).center().mid());
+                    let cu = e.configure_url.clone();
+                    self.hit(btn, move |a| {
+                        if let Some(u) = &cu { crate::open_url(u); } else { a.addons_tab = 0; }
+                    });
+                } else if busy {
+                    self.g.fill(btn, 19., C(0xffffff, 0.1));
+                    self.g.spinner(btn.x + btn.w / 2., btn.y + btn.h / 2., 10., self.t0.elapsed().as_secs_f32());
+                    self.animating = true;
+                } else if e.config_req {
+                    let (mu, cu) = (e.manifest_url.clone(), e.configure_url.clone());
+                    self.button(btn, icons::GEAR, "إعداد", false, move |a| a.install_addon_direct(mu.clone(), cu.clone(), true));
+                } else {
+                    let (mu, cu) = (e.manifest_url.clone(), e.configure_url.clone());
+                    self.button(btn, icons::PLUS, "تثبيت", true, move |a| a.install_addon_direct(mu.clone(), cu.clone(), false));
+                }
+
+                // Title + star badge + 24h rising badge + NSFW badge.
+                let text_left = btn.right() + 18.;
+                let text_right = ic.x - 16.;
+                let tw = (text_right - text_left).max(80.);
+                let (nw, _) = self.g.measure(&e.name, tw.min(420.), t(18., W::Black, HI).verbatim());
+                let name_w = nw.min(tw);
+                self.g.text(&e.name, r(text_right - name_w, a.y + 14., name_w, 28.), t(18., W::Black, HI).verbatim());
+                let mut bx = text_right - name_w - 10.;
+                if e.stars > 0 && bx - 74. > text_left {
+                    let s_txt = format!("★ {}", crate::addons::format_stars(e.stars));
+                    let (sw, _) = self.g.measure(&s_txt, 110., t(12.5, W::Bold, raw(0xfbbf24)).verbatim());
+                    let sb = r(bx - sw - 18., a.y + 16., sw + 18., 24.);
+                    self.g.fill(sb, 12., raw(0x312e81).a(0.45));
+                    self.g.stroke(sb, 12., raw(0x818cf8).a(0.35), 1.);
+                    self.g.text(&s_txt, sb, t(12.5, W::Bold, raw(0xfbbf24)).center().mid().verbatim());
+                    bx = sb.x - 8.;
+                }
+                if e.rising > 0 && bx - 84. > text_left {
+                    let r_txt = format!("+{} / 24h", e.rising);
+                    let (rw, _) = self.g.measure(&r_txt, 110., t(12., W::Bold, raw(0xfda4af)).verbatim());
+                    let rb = r(bx - rw - 18., a.y + 16., rw + 18., 24.);
+                    self.g.fill(rb, 12., raw(0xf43f5e).a(0.18));
+                    self.g.stroke(rb, 12., raw(0xfb7185).a(0.42), 1.);
+                    self.g.text(&r_txt, rb, t(12., W::Bold, raw(0xfda4af)).center().mid().verbatim());
+                }
+
+                // Description (2 lines).
+                let desc = e.desc.replace('\n', " ");
+                self.g.text(&desc, r(text_left, a.y + 46., tw, 48.), t(13.5, W::Medium, MUTED).body().lines(2).verbatim());
+
+                // Expanded details bar.
+                if exp {
+                    self.g.fill(r(a.x + 18., a.y + 106., a.w - 36., 1.), 0., LINE);
+                    let mut ex = a.right() - 20.;
+                    let ey = a.y + 118.;
+                    if !e.version.is_empty() {
+                        let vt = format!("v{}", e.version);
+                        let (vw, _) = self.g.measure(&vt, 100., t(13., W::Bold, DIM).verbatim());
+                        self.g.text(&vt, r(ex - vw, ey, vw, 32.), t(13., W::Bold, DIM).mid().verbatim());
+                        ex -= vw + 14.;
+                    }
+                    let tags = if !e.categories.is_empty() { e.categories.join(" · ") } else { e.types.iter().map(|t| ty_ar(t)).collect::<Vec<_>>().join(crate::lang::comma()) };
+                    if !tags.is_empty() {
+                        let tag_w = (ex - a.x - 320.).max(60.);
+                        self.g.text(&tags, r(ex - tag_w, ey, tag_w, 32.), t(13., W::Medium, DIM).mid().verbatim());
+                    }
+                    let mut lx = a.x + 18.;
+                    if e.configurable && let Some(cu) = e.configure_url.clone() {
+                        self.button(r(lx, ey, 96., 34.), icons::GEAR, "إعداد", false, move |_| crate::open_url(&cu));
+                        lx += 104.;
+                    }
+                    if !e.url.is_empty() {
+                        let pu = e.url.clone();
+                        self.button(r(lx, ey, 118., 34.), icons::LINK, "صفحة الإضافة", false, move |_| crate::open_url(&pu));
+                        lx += 126.;
+                    }
+                    for inst in e.instances.iter().take(2) {
+                        if lx + 110. > ex - 60. { break; }
+                        let mu = inst.manifest_url.clone();
+                        let cu = inst.configure_url.clone();
+                        let lbl = inst.name.clone();
+                        let (iw, _) = self.g.measure(&lbl, 130., t(13., W::Bold, HI).verbatim());
+                        let bw = (iw + 26.).min(140.);
+                        let ib = r(lx, ey + 1., bw, 32.);
+                        let ih = self.hov(ib) as u8 as f32;
+                        self.g.fill(ib, 16., C(0xffffff, 0.08 + 0.08 * ih));
+                        self.g.text(&lbl, ib, t(13., W::Bold, HI).center().mid().verbatim());
+                        self.hit(ib, move |a| a.install_addon_direct(mu.clone(), cu.clone(), false));
+                        lx += bw + 8.;
+                    }
+                }
+            }
+            if loading {
+                self.g.spinner(w / 2., y + 22., 16., self.t0.elapsed().as_secs_f32());
+                self.animating = true;
+            }
+            self.unclip();
+        } else {
+            // Installed tab (filtered by AddonSearch if non-empty).
+            let q = self.texts.get(&Field::AddonSearch).map(|s| s.trim().to_lowercase()).unwrap_or_default();
+            let list: Vec<Descriptor> = if q.is_empty() {
+                installed_list
+            } else {
+                installed_list.into_iter().filter(|d| {
+                    d.manifest.name.to_lowercase().contains(&q)
+                        || d.manifest.id.to_lowercase().contains(&q)
+                        || d.manifest.description.as_deref().unwrap_or("").to_lowercase().contains(&q)
+                }).collect()
+            };
+            if list.is_empty() {
+                self.g.text("ما فيه نتائج", r(40., area.y + area.h / 2. - 18., w - 80., 34.), t(19., W::Bold, MUTED).center());
+                return;
+            }
+            let off = self.scroll("Addons", area, list.len() as f32 * 106. + 20. + self.pad(), false);
+            self.clip(area);
+            for (i, d) in list.into_iter().enumerate() {
+                let a = r(36., area.y + 4. + i as f32 * 106. - off, w - 72., 96.);
+                if a.bottom() < area.y || a.y > area.bottom() { continue; }
+                let hv = self.hov(a);
+                self.g.fill(a, 16., C(0xffffff, if hv { 0.075 } else { 0.048 }));
+                self.g.stroke(a, 16., C(0xffffff, if hv { 0.16 } else { 0.08 }), 1.);
+                let ic = r(a.right() - 74., a.y + 20., 56., 56.);
+                self.g.fill(ic, 14., C(0xffffff, 0.06));
+                match d.manifest.logo.as_ref().and_then(|u| self.img.get(u.as_str(), 112)) {
+                    Some((b, f)) => self.g.contain(&b, ic.grow(-4.), f, true),
+                    None => self.g.icon(icons::PUZZLE, ic.x + 28., ic.y + 28., 30., MUTED, false),
+                }
+                let tw = a.w - 280.;
+                self.g.text(&d.manifest.name, r(a.right() - 92. - tw, a.y + 12., tw, 28.), t(18., W::Black, HI).verbatim());
+                self.g.text(&d.manifest.types.iter().map(|t| ty_ar(t)).collect::<Vec<_>>().join(crate::lang::comma()), r(a.right() - 92. - tw, a.y + 40., tw, 20.), t(13., W::Bold, DIM));
+                self.g.text(d.manifest.description.as_deref().unwrap_or("").split('\n').next().unwrap_or(""), r(a.right() - 92. - tw, a.y + 62., tw, 24.), t(13.5, W::Medium, MUTED).body().verbatim());
+                let b = r(a.x + 18., a.y + 28., 116., 40.);
+                if d.manifest.behavior_hints.configurable {
+                    let u = d.transport_url.as_str().replace("manifest.json", "configure");
+                    self.button(r(a.x + 142., a.y + 28., 40., 40.), icons::GEAR, "", false, move |_| crate::open_url(&u));
+                }
+                if d.flags.protected {
+                    self.g.text("أساسية", b, t(14., W::Bold, DIM).center().mid());
+                } else {
+                    let d = Rc::new(d);
+                    self.button(b, "", "حذف", false, move |a| a.modal = Modal::Ask(crate::lang::pick(format!("تحذف إضافة {}؟", d.manifest.name), format!("Remove {}?", d.manifest.name)), d.clone()));
+                }
+            }
+            self.unclip();
+        }
     }
 
     // ------------------------------------------------------------ settings
@@ -642,10 +1153,18 @@ impl App {
         self.g.fill(a, 14., C(0xffffff, 0.045));
         let mut x = a.x + 14.;
         // Options hug the left edge; first option is the rightmost one.
+        let mut row = vec![];
         for (l, v) in opts.into_iter().rev() {
             let ow = self.g.measure(l, 300., t(15., W::Bold, HI)).0 + 32.;
-            self.pill(x + ow, a.y + 14., l, v == cur, move |a| set(a, v.clone()));
+            row.push((r(x, a.y + 14., ow, 36.), l, v));
             x += ow + 6.;
+        }
+        for (b, ..) in &row { let k = self.hov(*b) as u8 as f32; self.g.fill(*b, 18., C(0xffffff, 0.08 + 0.08 * k)); }
+        // The choice runs from one to the other.
+        if let Some(b) = row.iter().find(|o| o.2 == cur).map(|o| o.0) { let q = self.glide(label, (a.x, a.y), b); self.g.fill(q, 18., ACC); }
+        for (b, l, v) in row {
+            self.g.text(l, b, t(15., W::Bold, if v == cur { ONA } else { HI }).center().mid());
+            self.hit(b, move |a| set(a, v.clone()));
         }
         let tw = a.right() - x - 26.;
         self.g.text(label, r(x + 8., a.y + if hint.is_empty() { 18. } else { 6. }, tw, 28.), t(17., W::Bold, HI));
@@ -718,7 +1237,7 @@ impl App {
             set_pal(self.pal());
             let h = self.hov(a);
             self.g.stroke(a, 14., C(0xffffff, if on { 1. } else if h { 0.5 } else { 0.14 }), if on { 2.5 } else { 1. });
-            self.hit(a, move |a| { a.cfg.theme = p.id.into(); a.cfg.paint = [0.; 3]; a.save_cfg(); crate::apply_theme(a); });
+            self.hit(a, move |a| a.turn_page(move |a| { a.cfg.theme = p.id.into(); a.cfg.paint = [0.; 3]; a.save_cfg(); crate::apply_theme(a); }));
         }
         *y += 36. + 2. * 84. + 8.;
     }
@@ -791,7 +1310,7 @@ impl App {
             let step = ((h - 100. - self.pad()) / 11.).min(52.);
             let a = r(w - 210., 92. + n as f32 * step, 176., step - 6.);
             let on = self.set_tab == i as u8;
-            if on || self.hov(a) { self.g.fill(a, 14., C(0xffffff, if on { 0.14 } else { 0.06 })); }
+            if on { let q = self.glide("settabs", (0., 0.), a); self.g.fill(q, 14., C(0xffffff, 0.14)); } else if self.hov(a) { self.g.fill(a, 14., C(0xffffff, 0.06)); }
             self.g.text(l, r(a.x + 14., a.y, a.w - 28., a.h), t(17., W::Black, if on { HI } else { MUTED }).mid());
             self.hit(a, move |a| { a.set_tab = i as u8; a.sure = false; a.scroll_by("Settings", -1e9); if i == 5 { a.count_cache(); } });
         }
@@ -811,8 +1330,13 @@ impl App {
                 self.on_off(&mut y, "محرك التشغيل جاهز دائمًا", "يشتغل مع فتح التطبيق ويبدأ بأعمال «أكمل المشاهدة» قبل ما تضغط. يستهلك ذاكرة وبيانات أكثر", c.quick, |a, v| { a.cfg.quick = v; a.save_cfg(); });
                 self.on_off(&mut y, "التعارف المسبق", "يتصل بمصادر البوسترات القريبة من الماوس قبل ما تضغط، وما ينزّل شي منها. دخول أسرع واتصالات أكثر", c.greet, |a, v| { a.cfg.greet = v; a.save_cfg(); });
                 self.opt(&mut y, "اختيار المصدر", "الأسرع يبدأ بأول مصدر مناسب، والأفضل ينتظر باقي الإضافات", c.pick, vec![("الأسرع", 150), ("متوازن", 400), ("الأفضل", 2500)], |a, v| { a.cfg.pick = v; a.save_cfg(); });
-                self.opt(&mut y, "التخزين أثناء التشغيل", "الأكبر يتحمل النت المتقطع ويستهلك ذاكرة أكثر", c.buffer, vec![("40 م.ب", 40), ("80 م.ب", 80), ("250 م.ب", 250)], |a, v| { a.cfg.buffer = v; a.save_cfg(); });
-                self.opt(&mut y, "الجودة المفضلة", "زر شاهد يبدأ بهذي الجودة، وينزل لغيرها إذا ما توفرت أو ما اشتغلت", c.quality, vec![("720p", 720), ("1080p", 1080), ("4K", 2160)], |a, v| { a.cfg.quality = v; a.save_cfg(); });
+                self.buffer_options(&mut y);
+                let limits = vec![("HD · 720p", 720), ("Full HD · 1080p", 1080), ("4K · 2160p", 2160)];
+                let by_type = || { let mut v = vec![("حسب الجودة المفضلة", 0)]; v.extend(limits.iter().copied()); v };
+                self.opt(&mut y, "الجودة المفضلة", "زر شاهد يبدأ بهذي الجودة، وينزل لغيرها إذا ما توفرت أو ما اشتغلت", c.quality, limits.clone(), |a, v| { a.cfg.quality = v; a.save_cfg(); a.again_details(); });
+                self.opt(&mut y, "جودة الأفلام", "", c.movie_quality, by_type(), |a, v| { a.cfg.movie_quality = v; a.save_cfg(); a.again_details(); });
+                self.opt(&mut y, "جودة المسلسلات", "", c.series_quality, by_type(), |a, v| { a.cfg.series_quality = v; a.save_cfg(); a.again_details(); });
+                self.opt(&mut y, "جودة الأنمي", "أعلى جودة للاختيار التلقائي للأنمي. تقدر تختار جودة أعلى يدويًا من المصادر", c.anime_quality, by_type(), |a, v| { a.cfg.anime_quality = v; a.save_cfg(); a.again_details(); });
                 self.opt(&mut y, "سرعة التورنت", "الأعلى يفتح اتصالات أكثر", c.torrent, vec![("متوازن", 0), ("سريع", 1), ("الأسرع", 2)], |a, v| { a.cfg.torrent = v; a.save_cfg(); if a.pl.is_none() { a.server.stop(); } });
                 self.on_off(&mut y, "الانتقال التلقائي", "يجرّب المصدر التالي إذا تعطل الأول", c.auto_fallback, |a, v| { a.cfg.auto_fallback = v; a.save_cfg(); });
                 self.on_off(&mut y, "تجنّب الملفات المضغوطة زيادة", "بعضها مكتوب عليه 1080p وحجمه صغير، فتطلع فيه مربعات. نختار غيرها إذا توفر", c.no_thin, |a, v| { a.cfg.no_thin = v; a.save_cfg(); a.again_details(); });
@@ -883,7 +1407,6 @@ impl App {
                 self.opt(&mut y, "العرض الكبير في الرئيسية", "", k.hero, vec![("عادي", 0), ("كامل الشاشة", 1), ("داخل إطار", 2), ("بدون", 3)], |a, v| { a.cfg.look.hero = v; a.save_cfg(); });
                 self.opt(&mut y, "شكل البطاقات", "", k.wide, vec![("بوستر طولي", false), ("صورة عريضة", true)], |a, v| { a.cfg.look.wide = v; a.save_cfg(); });
                 self.opt(&mut y, "الحواف", "", k.corners, vec![("حادة", 0), ("ناعمة", 1), ("دائرية", 2), ("دائرية أكثر", 3)], |a, v| { a.cfg.look.corners = v; a.cfg.look.round = 0.; a.save_cfg(); });
-                self.opt(&mut y, "قائمة الحلقات", "", k.strip, vec![("جانبية", false), ("شريط تحت", true)], |a, v| { a.cfg.look.strip = v; a.save_cfg(); });
                 self.opt(&mut y, "كلام العرض الكبير", "", k.mid, vec![("على الجنب", false), ("في النص", true)], |a, v| { a.cfg.look.mid = v; a.save_cfg(); });
                 self.opt(&mut y, "المسافة بين البطاقات", "", k.air, vec![("متقاربة", 1), ("متوسطة", 0), ("واسعة", 2)], |a, v| { a.cfg.look.air = v; a.cfg.look.space = 0.; a.save_cfg(); });
                 self.opt(&mut y, "أزرار المشغل", "", k.float, vec![("على عرض الشاشة", false), ("لوحة عائمة", true)], |a, v| { a.cfg.look.float = v; a.save_cfg(); });
@@ -902,12 +1425,62 @@ impl App {
                 self.opt(&mut y, "حجم البوسترات", "", c.poster, vec![("صغير", 82), ("وسط", 100), ("كبير", 125)], |a, v| { a.cfg.poster = v; a.save_cfg(); });
                 self.on_off(&mut y, "أسماء تحت البطاقات", "", c.titles, |a, v| { a.cfg.titles = v; a.save_cfg(); });
                 self.on_off(&mut y, "حركة الواجهة", "", c.motion, |a, v| { a.cfg.motion = v; a.save_cfg(); });
+                self.on_off(&mut y, "موجة الانتقال", "موجة لون تمر على الشاشة لما تضغط شاهد أو تغيّر الثيم أو اللغة", c.sweep, |a, v| { a.cfg.sweep = v; a.save_cfg(); });
+                self.on_off(&mut y, "لمسات الضوء", "حواف تضيء صوب الماوس، ولمعة على الأزرار والصور اللي تتحمل", c.gleam, |a, v| { a.cfg.gleam = v; a.save_cfg(); });
                 self.opt(&mut y, "حجم الواجهة", "", c.scale, vec![("90%", 90), ("100%", 100), ("115%", 115), ("130%", 130)], |a, v| { a.cfg.scale = v; a.save_cfg(); crate::rescale(a); });
                 self.on_off(&mut y, "إخفاء الحرق", "يخفي صور ووصف الحلقات اللي ما شفتها", s.hide_spoilers, |a, v| a.settings(|s| s.hide_spoilers = v));
-                self.g.text("مفتاح TMDB (اختياري، يسرّع بيانات الأفلام العربية)", r(30., y + 8., w - 260., 28.), t(16., W::Bold, HI));
-                self.field(Field::TmdbKey, r(140., y + 42., w - 370., 44.), "الصق المفتاح هنا", icons::LINK);
-                self.button(r(30., y + 42., 100., 44.), "", "حفظ", true, |a| a.save_tmdb());
-                y += 100.;
+                // Custom Arabic & English UI fonts
+                let ar_name = self.g.ar_font_name().unwrap_or_else(|| crate::lang::tl("الافتراضي").to_string());
+                let en_name = self.g.en_font_name().unwrap_or_else(|| crate::lang::tl("الافتراضي").to_string());
+                for (is_ar, title, cur_name, has_own) in [
+                    (true, "الخط العربي للواجهة", ar_name, !c.ui_font_ar.is_empty()),
+                    (false, "الخط الإنجليزي للواجهة", en_name, !c.ui_font_en.is_empty()),
+                ] {
+                    let b = r(30., y, w - 260., 64.);
+                    self.g.fill(b, 14., C(0xffffff, 0.045));
+                    self.g.text(title, r(b.x + 260., b.y + 6., b.w - 278., 28.), t(17., W::Bold, HI));
+                    self.g.text(&cur_name, r(b.x + 260., b.y + 34., b.w - 278., 22.), t(13., W::Medium, DIM).body().verbatim());
+                    self.button(r(b.x + 14., b.y + 11., 120., 42.), "", "اختر خطًا", false, move |a| a.pick_ui_font(is_ar));
+                    if has_own {
+                        self.button(r(b.x + 142., b.y + 11., 98., 42.), "", "افتراضي", false, move |a| a.drop_ui_font(is_ar));
+                    }
+                    y += 72.;
+                }
+                // Custom CSS
+                self.on_off(&mut y, "تخصيص الواجهة بـ CSS", "عدّل الألوان والحواف من ملف custom.css وتُطبّق التغييرات تلقائيًا", c.css_on, |a, v| {
+                    a.cfg.css_on = v;
+                    a.save_cfg();
+                    a.css = if v { crate::css::load() } else { Default::default() };
+                    a.dirty = true;
+                });
+                if c.css_on {
+                    let b = r(30., y, w - 260., 64.);
+                    self.g.fill(b, 14., C(0xffffff, 0.045));
+                    self.g.text("ملف CSS المخصص", r(b.x + 360., b.y + 6., b.w - 378., 28.), t(17., W::Bold, HI));
+                    self.g.text("data/custom.css", r(b.x + 360., b.y + 34., b.w - 378., 22.), t(13., W::Medium, DIM).body().verbatim());
+                    self.button(r(b.x + 14., b.y + 11., 116., 42.), icons::PEN, "تعديل CSS", true, |a| a.open_css());
+                    self.button(r(b.x + 138., b.y + 11., 112., 42.), icons::REFRESH, "تحديث", false, |a| a.reload_css());
+                    self.button(r(b.x + 258., b.y + 11., 86., 42.), icons::TRASH, "مسح", false, |a| a.clear_css());
+                    y += 72.;
+                }
+                // TMDB & MDBList API keys
+                let tb = r(30., y, w - 260., 114.);
+                self.g.fill(tb, 14., C(0xffffff, 0.045));
+                self.g.text("مفتاح TMDB", r(tb.x + 18., tb.y + 8., tb.w - 36., 26.), t(17., W::Bold, HI));
+                self.g.text("اختياري: يسرّع بيانات الأفلام العربية ومسيرة الممثلين مباشرة من TMDB", r(tb.x + 18., tb.y + 34., tb.w - 36., 22.), t(13., W::Medium, DIM).body());
+                self.field(Field::TmdbKey, r(tb.x + 280., tb.y + 60., tb.w - 298., 42.), "الصق مفتاح TMDB هنا", icons::LINK);
+                self.button(r(tb.x + 172., tb.y + 60., 98., 42.), "", "حفظ", true, |a| a.save_tmdb());
+                self.button(r(tb.x + 14., tb.y + 60., 150., 42.), "", "خذ مفتاح مجاني", false, |_| crate::open_url("https://www.themoviedb.org/settings/api"));
+                y += 122.;
+
+                let mb = r(30., y, w - 260., 114.);
+                self.g.fill(mb, 14., C(0xffffff, 0.045));
+                self.g.text("مفتاح MDBList", r(mb.x + 18., mb.y + 8., mb.w - 36., 26.), t(17., W::Bold, HI));
+                self.g.text("يعرض تقييمات IMDb وRotten Tomatoes وMetacritic وLetterboxd داخل صفحة العمل", r(mb.x + 18., mb.y + 34., mb.w - 36., 22.), t(13., W::Medium, DIM).body());
+                self.field(Field::MdblistKey, r(mb.x + 280., mb.y + 60., mb.w - 298., 42.), "الصق مفتاح MDBList هنا", icons::LINK);
+                self.button(r(mb.x + 172., mb.y + 60., 98., 42.), "", "حفظ", true, |a| a.save_mdblist());
+                self.button(r(mb.x + 14., mb.y + 60., 150., 42.), "", "خذ مفتاح مجاني", false, |_| crate::open_url("https://mdblist.com/preferences/"));
+                y += 122.;
             }
             5 => {
                 self.opt(&mut y, "مساحة التورنت على القرص", "تُمسح الأقدم تلقائيًا. الأكبر يخلي إعادة المشاهدة أسرع", c.cache_gb, vec![("1 ق.ب", 1), ("2 ق.ب", 2), ("5 ق.ب", 5), ("10 ق.ب", 10), ("20 ق.ب", 20)], |a, v| { a.cfg.cache_gb = v; a.server.cache_gb = v; a.save_cfg(); a.server.stop(); });
@@ -924,6 +1497,7 @@ impl App {
                 self.on_off(&mut y, "نتابع سوا", "زر فوق يفتح غرفة بكود، وتتابع مع أخوياك نفس الفلم أو الحلقة بنفس الثانية", c.party, |a, v| { a.cfg.party = v; a.save_cfg(); });
                 if c.party { self.on_off(&mut y, "نفس مصدر اللي شغّل", "تكونون على نفس النسخة، وهذا أدق للتزامن. طفّها ويختار التطبيق أنسب مصدر لك", c.party_same, |a, v| { a.cfg.party_same = v; a.save_cfg(); }); }
                 if c.party { self.on_off(&mut y, "رسائل الغرفة فوق الفلم", "تطلع ثواني وتختفي", c.party_pop, |a, v| { a.cfg.party_pop = v; a.save_cfg(); }); }
+                self.on_off(&mut y, "نشاط ديسكورد", "يعرض في حسابك بديسكورد الفلم أو الحلقة اللي تتابعها الآن", c.discord, |a, v| { a.cfg.discord = v; a.save_cfg(); if !v { a.discord.clear(); a.discord_last = None; } });
                 self.on_off(&mut y, "المصادر الأسرع أولًا", "من الأسرع للأبطأ: الجاهز بسرعته المقاسة، وبعده الأكثر مشاركين. طفّها ويصير الترتيب حسب الجودة", c.by_speed, |a, v| { a.cfg.by_speed = v; a.sorted = None; a.save_cfg(); });
                 self.on_off(&mut y, "ترتيب معلومات المصادر", "الجودة والمشاركين والحجم والصوت واللغات بأيقونات، بدل نص الإضافة", c.src_tidy, |a, v| { a.cfg.src_tidy = v; a.save_cfg(); });
                 self.on_off(&mut y, "فاجئني", "زر في صفحة استكشف يفتح لك عمل عشوائي", c.lucky, |a, v| { a.cfg.lucky = v; a.save_cfg(); });
@@ -939,7 +1513,7 @@ impl App {
             }
             7 => {
                 // Each language in its own letters.
-                self.opt(&mut y, "لغة الواجهة", "", c.lang.clone(), vec![("\u{200f}العربية", "ar".to_string()), ("English", "en".to_string())], |a, v| a.set_lang(&v)); // ar
+                self.opt(&mut y, "لغة الواجهة", "", c.lang.clone(), vec![("\u{200f}العربية", "ar".to_string()), ("English", "en".to_string())], |a, v| a.turn_page(move |a| a.set_lang(&v))); // ar
                 self.on_off(&mut y, "المحتوى بالعربي", "أسماء وأوصاف وبوسترات عربية من TMDB", c.arabic, |a, v| { a.set_arabic(v); });
                 self.opt(&mut y, "صفحة البداية", "", c.start, vec![("الرئيسية", 0), ("استكشف", 1), ("مكتبتي", 2)], |a, v| { a.cfg.start = v; a.save_cfg(); });
                 self.opt(&mut y, "النافذة عند الفتح", "", c.open, vec![("عادي", 0), ("مكبّرة", 1), ("كامل الشاشة", 2)], |a, v| { a.cfg.open = v; a.save_cfg(); });
@@ -958,10 +1532,116 @@ impl App {
                 self.keys(&mut y, "في الصفحات", &page);
             }
             _ => {
+                // Local Profile: Avatar + Display Name + Appear Offline
+                let pb = r(30., y, w - 260., 136.);
+                self.g.fill(pb, 16., C(0xffffff, 0.045));
+                let my_name = self.profile_name();
+                let portrait = r(pb.right() - 88., pb.y + 18., 68., 68.);
+                if self.hov(portrait) { self.g.circle(portrait.x + 34., portrait.y + 34., 37., ACC); }
+                crate::friends::draw_avatar(&self.g, &mut self.img, portrait, c.avatar, &c.avatar_url, &my_name, Some(!c.appear_offline), true);
+                self.hit(portrait, move |a| a.open_avatars((portrait.x + 34., portrait.y + 34.)));
+                self.g.text(&my_name, r(pb.x + 180., pb.y + 16., pb.w - 282., 30.), t(21., W::Black, HI).verbatim());
+                let st_txt = if c.appear_offline { "غير متصل (مخفي)" } else { "متصل الآن" };
+                self.g.text(st_txt, r(pb.x + 180., pb.y + 46., pb.w - 282., 22.), t(13.5, W::Bold, if c.appear_offline { DIM } else { raw(0x4ade80) }));
+                self.field(Field::ProfileName, r(pb.x + 124., pb.y + 74., pb.w - 226., 40.), "اسمك الظاهر للأصدقاء", icons::USER);
+                self.button(r(pb.x + 18., pb.y + 74., 96., 40.), "", "حفظ", true, |a| a.save_profile_name());
+                y += 146.;
+
+                self.on_off(&mut y, "الظهور دون اتصال", "تظهر للأصدقاء غير متصل ولا يظهر لهم ما تشاهده", c.appear_offline, |a, v| {
+                    a.cfg.appear_offline = v;
+                    a.save_cfg();
+                    if v {
+                        let n = a.profile_name();
+                        let av = a.cfg.avatar;
+                        a.friends.go_offline(&n, av, &a.cfg.avatar_url);
+                    }
+                });
+
+                // Friend Code + Add Friend + Friends List
+                let fcount = self.friends.list.len();
+                let fb = r(30., y, w - 260., 134.);
+                self.g.fill(fb, 16., C(0xffffff, 0.045));
+                self.g.text("الأصدقاء", r(fb.x + 220., fb.y + 12., fb.w - 238., 28.), t(19., W::Black, HI));
+                let code_lbl = crate::lang::pick(format!("كودك: {}", c.friend_code), format!("Your code: {}", c.friend_code));
+                self.g.text(&code_lbl, r(fb.x + 220., fb.y + 42., fb.w - 238., 24.), t(14., W::Bold, MUTED).verbatim());
+                let my_code = c.friend_code.clone();
+                self.button(r(fb.x + 18., fb.y + 16., 140., 38.), icons::LINK, "نسخ الكود", false, move |a| {
+                    if crate::copy_text(&my_code) { a.say("تم نسخ كودك"); }
+                });
+                self.field(Field::FriendCode, r(fb.x + 158., fb.y + 78., fb.w - 176., 42.), "كود الصديق (RST-...)", icons::LINK);
+                self.button(r(fb.x + 18., fb.y + 78., 130., 42.), icons::PLUS, "إرسال طلب", true, |a| a.add_friend());
+                y += 144.;
+
+                // Incoming Friend Requests (Accept / Decline)
+                if !self.friends.requests.is_empty() {
+                    self.g.text("طلبات الصداقة", r(36., y, w - 272., 26.), t(16., W::Black, ACC));
+                    y += 30.;
+                    let reqs = self.friends.requests.clone();
+                    for req in reqs {
+                        let row = r(30., y, w - 260., 64.);
+                        self.g.fill(row, 14., C(0xffffff, 0.065));
+                        crate::friends::draw_avatar(&self.g, &mut self.img, r(row.right() - 56., row.y + 12., 40., 40.), req.avatar, &req.avatar_url, &req.name, Some(true), false);
+                        self.g.text(&req.name, r(row.x + 200., row.y + 8., row.w - 270., 26.), t(16., W::Bold, HI).verbatim());
+                        self.g.text(&req.code, r(row.x + 200., row.y + 34., row.w - 270., 22.), t(13., W::Medium, MUTED).body().verbatim());
+                        let rc1 = req.code.clone();
+                        let rc2 = req.code.clone();
+                        self.button(r(row.x + 100., row.y + 13., 88., 38.), "", "قبول", true, move |a| {
+                            let (mc, mn, ma, tx) = (a.cfg.friend_code.clone(), a.profile_name(), a.cfg.avatar, a.tx.clone());
+                            a.friends.accept_request(&tx, &rc1, &mc, &mn, ma, &a.cfg.avatar_url);
+                            a.say("تمت إضافة الصديق");
+                        });
+                        self.button(r(row.x + 14., row.y + 13., 78., 38.), "", "رفض", false, move |a| {
+                            let (mc, tx) = (a.cfg.friend_code.clone(), a.tx.clone());
+                            a.friends.decline_request(&tx, &rc2, &mc);
+                        });
+                        y += 72.;
+                    }
+                }
+
+                // Pending Outgoing Requests
+                if !self.friends.pending_out.is_empty() {
+                    let pend = self.friends.pending_out.clone();
+                    for pcode in pend {
+                        let row = r(30., y, w - 260., 54.);
+                        self.g.fill(row, 14., C(0xffffff, 0.035));
+                        self.g.text(&pcode, r(row.x + 190., row.y + 15., row.w - 210., 24.), t(15., W::Bold, MUTED).verbatim());
+                        self.g.text("بانتظار القبول", r(row.x + 62., row.y + 15., 124., 24.), t(13., W::Bold, DIM).left());
+                        let pc = pcode.clone();
+                        self.button(r(row.x + 14., row.y + 9., 36., 36.), icons::TRASH, "", false, move |a| { a.friends.remove(&pc); });
+                        y += 62.;
+                    }
+                }
+
+                if fcount > 0 {
+                    let flist = self.friends.list.clone();
+                    for f in flist {
+                        let live = self.friends.live.get(&f.code).cloned().unwrap_or_default();
+                        let row = r(30., y, w - 260., 64.);
+                        self.g.fill(row, 14., C(0xffffff, 0.045));
+                        let show_name = if !live.name.is_empty() { live.name.clone() } else { f.name.clone() };
+                        let show_av = if live.seen.is_some() { live.avatar } else { f.avatar };
+                        let url = if live.seen.is_some() { &live.avatar_url } else { &f.avatar_url };
+                        crate::friends::draw_avatar(&self.g, &mut self.img, r(row.right() - 56., row.y + 12., 40., 40.), show_av, url, &show_name, Some(live.online), false);
+                        self.g.text(&show_name, r(row.x + 70., row.y + 8., row.w - 140., 26.), t(16., W::Bold, HI).verbatim());
+                        let sub = if live.online && !live.watching.is_empty() {
+                            crate::lang::pick(format!("متصل · يشاهد {}", live.watching), format!("Online · Watching {}", live.watching))
+                        } else if live.online {
+                            crate::lang::tl("متصل الآن").to_string()
+                        } else {
+                            crate::lang::pick(format!("غير متصل · {}", f.code), format!("Offline · {}", f.code))
+                        };
+                        self.g.text(&sub, r(row.x + 70., row.y + 34., row.w - 140., 22.), t(13., W::Medium, if live.online { raw(0x4ade80) } else { DIM }).body().verbatim());
+                        let fcode = f.code.clone();
+                        self.button(r(row.x + 14., row.y + 13., 38., 38.), icons::TRASH, "", false, move |a| { a.friends.remove(&fcode); a.say("تم حذف الصديق"); });
+                        y += 72.;
+                    }
+                }
+
+                // Stremio Account Sync
                 let user = self.core.read().ctx.profile.auth.as_ref().map(|a| a.user.email.clone());
                 let b = r(30., y, w - 260., 90.);
                 self.g.fill(b, 16., C(0xffffff, 0.045));
-                self.g.text(user.as_deref().unwrap_or("زائر"), r(b.x + 200., b.y + 14., b.w - 220., 32.), t(20., W::Black, HI));
+                self.g.text(user.as_deref().unwrap_or("حساب ستريميو"), r(b.x + 200., b.y + 14., b.w - 220., 32.), t(20., W::Black, HI));
                 self.g.text(if user.is_some() { "مكتبتك وإضافاتك متزامنة مع حساب ستريميو" } else { "سجّل دخولك بحساب ستريميو لتجي مكتبتك وإضافاتك" }, r(b.x + 200., b.y + 48., b.w - 220., 26.), t(14., W::Medium, MUTED).body());
                 if user.is_some() { self.button(r(b.x + 20., b.y + 23., 150., 44.), "", "تسجيل الخروج", false, |a| a.sign_out()); }
                 else { self.button(r(b.x + 20., b.y + 23., 150., 44.), "", "تسجيل الدخول", true, |a| a.account()); }
@@ -975,10 +1655,145 @@ impl App {
 
     // ------------------------------------------------------------ dialogs
 
+    fn buffer_options(&mut self, y: &mut f32) {
+        let width = self.g.w - self.nav() - 260.;
+        let area = r(30., *y, width, 112.);
+        self.g.fill(area, 14., C(0xffffff, 0.045));
+        self.g.text("التخزين أثناء التشغيل", r(area.x + 18., area.y + 9., area.w - 36., 28.), t(17., W::Bold, HI));
+        self.g.text("الأكبر يتحمل النت المتقطع ويستهلك ذاكرة أكثر", r(area.x + 18., area.y + 36., area.w - 36., 22.), t(13., W::Medium, DIM).body());
+        let choices = [("40 MB", 40), ("80 MB", 80), ("250 MB", 250), ("500 MB", 500), ("750 MB", 750), ("1 GB", 1024)];
+        let cw = ((area.w - 42.) / 6.).max(1.);
+        for (i, (label, value)) in choices.into_iter().enumerate() {
+            self.button(r(area.right() - 18. - (i + 1) as f32 * cw, area.y + 66., cw - 5., 34.), "", label, self.cfg.buffer == value, move |a| {
+                a.cfg.buffer = value;
+                if let Some(m) = &a.mpv { m.set("demuxer-max-bytes", &format!("{value}MiB")); }
+                a.save_cfg();
+            });
+        }
+        *y += 120.;
+    }
+
+    /// The picture that the account window comes out of stays in front of it.
+    pub fn own_picture(&mut self) {
+        let (a, name) = (self.popup.from, self.profile_name());
+        // Turned around like the page, so that the dot lies where the one underneath is.
+        let was = self.g.mirror(lang::en().then_some(self.g.w));
+        let a = self.g.place(a);
+        if a.w > 0. { crate::friends::draw_avatar(&self.g, &mut self.img, a.grow(-2.), self.cfg.avatar, &self.cfg.avatar_url, &name, Some(!self.cfg.appear_offline), true); }
+        self.g.mirror(was);
+    }
+    fn account_menu(&mut self) {
+        let mirror = self.g.mirror(None);
+        let width = 312_f32.min(self.g.w - 24.);
+        let x = if lang::en() { self.g.w - 116. - width + 44. } else { 72. };
+        let b = r(x.clamp(12., (self.g.w - width - 12.).max(12.)), 78., width, 236. + 88. * self.anim(key("accmenu", 2), (self.modal == Modal::Friends) as u8 as f32));
+        self.hit(b, |_| {});
+        let ready = self.popup_at(b);
+        self.own_picture();
+        if ready {
+            self.g.mirror(lang::en().then_some(b.x + b.right()));
+            let name = self.profile_name();
+            let photo = r(b.right() - 62., b.y + 15., 44., 44.);
+            crate::friends::draw_avatar(&self.g, &mut self.img, photo, self.cfg.avatar, &self.cfg.avatar_url, &name, None, true);
+            if self.hov(photo) {
+                self.g.circle(photo.x + 22., photo.y + 22., 22., C(0, 0.62));
+                self.g.icon(icons::PEN, photo.x + 22., photo.y + 22., 20., WHITE, false);
+            }
+            let anchor = self.g.place(photo);
+            self.hit(photo, move |a| { a.back(); a.open_avatars((anchor.x + 22., anchor.y + 22.)); });
+            let name_box = r(b.x + 16., b.y + 15., b.w - 90., 28.);
+            if self.focus == Some(Field::ProfileName) {
+                self.field(Field::ProfileName, r(name_box.x + 34., name_box.y, name_box.w - 34., 31.), "اسمك الظاهر للأصدقاء", "");
+                self.button(r(name_box.x, name_box.y, 30., 30.), icons::CHECK, "", false, |a| a.save_profile_name());
+            } else {
+                self.g.text(&name, name_box, t(17., W::Bold, HI).verbatim());
+                if self.hov(name_box) { self.g.icon(icons::PEN, name_box.x + 10., name_box.y + 14., 15., MUTED, false); }
+                self.hit(name_box, |a| a.edit_profile_name());
+            }
+            self.g.text("الحساب", r(b.x + 16., b.y + 42., b.w - 90., 22.), t(13., W::Medium, MUTED));
+            self.g.fill(r(b.x + 14., b.y + 76., b.w - 28., 1.), 0., LINE);
+            if self.modal == Modal::Friends {
+                self.button(r(b.x + 12., b.y + 82., b.w - 24., 34.), icons::PLUS, "إضافة صديق", false, |a| { a.back(); a.set_tab = 6; a.go(Page::Settings); });
+                let area = r(b.x + 10., b.y + 123., b.w - 20., b.h - 133.);
+                let friends = self.friends.list.clone();
+                if friends.is_empty() {
+                    self.g.text("ما عندك أصدقاء مضافين للحين", r(area.x + 8., area.y + 20., area.w - 16., 50.), t(14., W::Medium, MUTED).center().lines(2));
+                }
+                let off = self.scroll("account-friends", area, friends.len() as f32 * 54., false);
+                self.clip(area);
+                for (i, friend) in friends.into_iter().enumerate() {
+                    let row = r(area.x, area.y + i as f32 * 54. - off, area.w, 50.);
+                    if row.bottom() < area.y || row.y > area.bottom() { continue; }
+                    let live = self.friends.live.get(&friend.code);
+                    let current = live.filter(|s| s.seen.is_some());
+                    let (avatar, url, name) = current.map_or((friend.avatar, friend.avatar_url.as_str(), friend.name.as_str()), |s| (s.avatar, s.avatar_url.as_str(), s.name.as_str()));
+                    crate::friends::draw_avatar(&self.g, &mut self.img, r(row.right() - 44., row.y + 6., 36., 36.), avatar, url, name, live.map(|s| s.online), false);
+                    self.g.text(name, r(row.x + 88., row.y, (row.w - 138.).max(1.), row.h), t(15., W::Bold, HI).mid().verbatim());
+                    self.button(r(row.x + 4., row.y + 7., 78., 36.), icons::PARTY, "دعوة", false, move |a| { a.back(); a.invite_friend_to_party(friend.code.clone()); });
+                }
+                self.unclip();
+                self.g.mirror(mirror);
+                return;
+            }
+            let actions: [(&str, &'static str, fn(&mut App)); 3] = [
+                ("الأصدقاء والدعوات", icons::PARTY, |a| { a.modal = Modal::Friends; }),
+                ("إعدادات الحساب", icons::GEAR, |a| { a.back(); a.set_tab = 6; a.go(Page::Settings); }),
+                ("تسجيل الخروج", icons::BACK, |a| { a.back(); if a.core.read().ctx.profile.auth.is_some() { a.sign_out(); } else { a.account_web(); } }),
+            ];
+            let row_on = (0..3).find(|i| self.hov(r(b.x + 10., b.y + 86. + *i as f32 * 44., b.w - 20., 40.)));
+            for (i, (label, icon, action)) in actions.into_iter().enumerate() {
+                let label = if i == 2 && self.core.read().ctx.profile.auth.is_none() { "تسجيل الدخول" } else { label };
+                let row = r(b.x + 10., b.y + 86. + i as f32 * 44., b.w - 20., 40.);
+                if row_on == Some(i) { let q = self.glide("accmenu", (b.x, b.y), row); self.g.fill(q, 10., C(0xffffff, 0.10)); }
+                self.g.icon(icon, row.right() - 24., row.y + 20., 20., HI, false);
+                self.g.text(label, r(row.x + 14., row.y, row.w - 58., row.h), t(15., W::Bold, HI).mid());
+                self.hit(row, action);
+            }
+        }
+        self.g.mirror(mirror);
+    }
+
+    fn avatar_modal(&mut self) {
+        let (w, h) = (self.g.w, self.g.h);
+        let (panel_w, panel_h) = ((w - 32.).min(790.).max(1.), (h - 32.).min(648.).max(1.));
+        let b = r((w - panel_w) / 2., (h - panel_h) / 2., panel_w, panel_h);
+        let (t0, (ax, ay)) = self.avatars.opening.unwrap_or((self.t0, (w / 2., h / 2.)));
+        let k = if self.cfg.motion { (t0.elapsed().as_secs_f32() / 0.22).min(1.) } else { 1. };
+        let ease = 1. - (1. - k).powi(3);
+        self.g.fill(r(0., 0., w, h), 0., C(0, 0.63 * ease));
+        if ease < 0.96 {
+            let s = 0.08 + 0.92 * ease;
+            let cx = ax + (w / 2. - ax) * ease;
+            let cy = ay + (h / 2. - ay) * ease;
+            self.sheet(r(cx - b.w * s / 2., cy - b.h * s / 2., b.w * s, b.h * s), 26., PANEL);
+            self.animating = true;
+            return;
+        }
+        self.sheet(b, 26., PANEL);
+        self.g.fill(b, 26., BG.a(0.68));
+        self.hit(b, |_| {});
+        let inner = r(b.x + 24., b.y + 18., (b.w - 48.).max(1.), (b.h - 36.).max(1.));
+        self.g.text("صورة الحساب", r(inner.x + 46., inner.y, inner.w - 46., 38.), t(25., W::Black, HI).mid());
+        self.button(r(inner.x, inner.y, 36., 36.), icons::CLOSE, "", false, |a| a.back());
+        let upload_w = if inner.w > 460. { 142. } else { 43. };
+        let (search_x, upload_x) = if lang::en() { (inner.x + upload_w + 10., inner.x) }
+            else { (inner.x, inner.right() - upload_w) };
+        let upload_y = inner.y + 49.;
+        let upload_label = if upload_w < 50. { "" } else if self.avatars.uploading { "جاري فتح الصورة…" } else { "رفع صورة" };
+        self.button(r(upload_x, upload_y, upload_w, 43.), icons::UPLOAD, upload_label, false, crate::friends::pick_avatar_file);
+        self.field(Field::AvatarSearch, r(search_x, upload_y, (inner.w - upload_w - 10.).max(1.), 43.), "اسم عمل أو شخصية", icons::SEARCH);
+
+        self.avatar_tabs(r(inner.x, inner.y + 104., inner.w, 34.));
+        let grid = r(inner.x, inner.y + 151., inner.w, (inner.h - 151.).max(0.));
+        if grid.h >= 35. { self.avatar_grid(grid); }
+    }
+
     pub fn draw_modal(&mut self) {
         let (w, h) = (self.g.w, self.g.h);
         // Only the dialog reacts while it is open.
         self.hit(r(0., 0., w, h), |a| a.back());
+        if matches!(self.modal, Modal::Account | Modal::Friends) { return self.account_menu(); }
+        if self.modal == Modal::Avatar { return self.avatar_modal(); }
         self.g.fill(r(0., 0., w, h), 0., C(0, 0.72));
         let bh = if self.modal == Modal::Party { self.party_height() } else { 340. };
         let b = r(w / 2. - 250., (h - bh) / 2., 500., bh);
@@ -1049,7 +1864,7 @@ impl App {
                 self.g.text(&q, r(i.x, b.y + 90., i.w, 100.), t(24., W::Black, HI).center().lines(2));
                 self.button(btn, icons::TRASH, "حذف", true, move |a| { a.modal = Modal::None; a.core.send(Action::Ctx(ActionCtx::UninstallAddon((*d).clone()))); });
             }
-            Modal::None => {}
+            Modal::None | Modal::Avatar | Modal::Account | Modal::Friends => {}
         }
     }
 }

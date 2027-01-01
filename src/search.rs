@@ -27,7 +27,7 @@ impl Line<'_> {
 }
 
 /// Letters and digits only, one form for letters people swap, no leading "the".
-fn squash(s: &str) -> Vec<char> {
+pub fn squash(s: &str) -> Vec<char> {
     let v: Vec<char> = s.to_lowercase().chars().filter(|c| c.is_alphanumeric() && !matches!(c, '\u{64b}'..='\u{652}' | '\u{640}')).map(|c| match c {
         'أ' | 'إ' | 'آ' => 'ا', 'ة' => 'ه', 'ى' | 'ئ' => 'ي', 'ؤ' => 'و', 'گ' | 'غ' => 'ق', 'چ' => 'ج', 'ڤ' => 'ف', 'پ' => 'ب',
         'é' | 'è' | 'ê' | 'ë' => 'e', 'á' | 'à' | 'â' | 'ä' | 'ã' | 'å' => 'a', 'í' | 'ï' | 'î' => 'i', 'ó' | 'ö' | 'ô' | 'ø' => 'o', 'ú' | 'ü' | 'û' => 'u', 'ñ' => 'n', 'ç' => 'c',
@@ -35,7 +35,7 @@ fn squash(s: &str) -> Vec<char> {
     if v.len() > 5 && v.starts_with(&['t', 'h', 'e']) { v[3..].to_vec() } else { v }
 }
 /// How well `t` answers `q`, 0 to 1. Swapped neighbours count as one mistake; `t` may go on after what was typed.
-fn alike(q: &[char], t: &[char]) -> f32 {
+pub fn alike(q: &[char], t: &[char]) -> f32 {
     let (n, m) = (q.len(), t.len());
     if n == 0 || m == 0 { return 0. }
     if q == t { return 1. }
@@ -103,7 +103,7 @@ async fn tmdb(q: &str) -> Vec<Hit> {
     // Everything else speaks IMDb ids.
     futures::future::join_all(all.into_iter().map(|mut h| async move { if h.id.starts_with("tmdb:") { h.id = ar::resolve(h.ty, &h.id).await?; } Some(h) })).await.into_iter().flatten().collect()
 }
-async fn english(q: &str) -> Option<String> {
+pub async fn english(q: &str) -> Option<String> {
     let v = json(format!("https://translate.googleapis.com/translate_a/single?client=gtx&sl=ar&tl=en&dt=t&q={}", enc(q))).await?;
     Some(v[0].as_array()?.iter().filter_map(|p| p[0].as_str()).collect::<String>()).filter(|s| !s.trim().is_empty())
 }

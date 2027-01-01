@@ -8,6 +8,124 @@ use std::collections::HashMap;
 use windows::{Win32::Graphics::{Direct2D::{Common::*, *}, Dxgi::Common::*}, core::*};
 use windows_numerics::{Matrix3x2, Vector2};
 
+// Menu motion ported from bilalgursen/liquid-glass (MIT).
+// Copyright (c) 2026 Bilal Abdullah Gürşen. See assets/liquid-glass-LICENSE.txt.
+#[derive(Default, Clone, Copy)]
+pub struct Spring { pub x: f32, pub v: f32 }
+impl Spring {
+    pub fn step(&mut self, target: f32, period: f32, bounce: f32, dt: f32) -> bool {
+        let omega = std::f32::consts::TAU / period;
+        let zeta = 1. - bounce;
+        let d = self.x - target;
+        if zeta > 0.9995 {
+            let b = self.v + omega * d;
+            let e = (-omega * dt).exp();
+            self.x = target + (d + b * dt) * e;
+            self.v = (self.v - omega * b * dt) * e;
+        } else {
+            let wd = omega * (1. - zeta * zeta).sqrt();
+            let b = (self.v + zeta * omega * d) / wd;
+            let e = (-zeta * omega * dt).exp();
+            let (sin, cos) = (wd * dt).sin_cos();
+            let x = (d * cos + b * sin) * e;
+            self.x = target + x;
+            self.v = e * wd * (b * cos - d * sin) - zeta * omega * x;
+        }
+        let moving = (self.x - target).abs() >= 0.0005 || self.v.abs() >= 0.005;
+        if !moving { self.x = target; self.v = 0.; }
+        moving
+    }
+}
+
+#[derive(Default)]
+pub struct Popup {
+    pub open: bool,
+    pub from: R,
+    to: R,
+    /// Where the button of each menu of the player was drawn last, by number of the menu.
+    pub spots: [R; 6],
+    springs: [Spring; 5],
+    started: Option<std::time::Instant>,
+    sampled: Option<std::time::Instant>,
+}
+impl Popup {
+    pub fn start(&mut self, from: R) {
+        if !self.active() { self.springs = Default::default(); }
+        self.from = from;
+        self.open = true;
+        let now = std::time::Instant::now();
+        self.started = Some(now);
+        self.sampled = Some(now);
+    }
+    /// A menu of the player comes out of its own button, also when it is opened by a key.
+    pub fn start_at(&mut self, menu: crate::player::Menu, else_from: R) {
+        let s = self.spots[menu as usize];
+        self.start(if s.w > 0. { s } else { else_from });
+    }
+    pub fn active(&self) -> bool { self.open || self.springs.iter().any(|s| s.x.abs() > 0.0005 || s.v.abs() > 0.005) }
+    fn advance(&mut self, frame_dt: f32, motion: bool) -> bool {
+        let goal = self.open as u8 as f32;
+        let now = std::time::Instant::now();
+        let dt = self.sampled.replace(now).map_or(frame_dt, |last| now.duration_since(last).as_secs_f32()).min(0.25);
+        let settled_open = self.open && self.started.is_some_and(|at| at.elapsed().as_millis() >= 220);
+        let mut moving = false;
+        for (s, (period, bounce)) in self.springs.iter_mut().zip([(0.94, 0.18), (0.43, 0.47), (0.33, 0.), (0.54, 0.28), (0.58, 0.2)]) {
+            if motion && !settled_open { moving |= s.step(goal, if self.open { period * 0.30 } else { 0.20 }, if self.open { bounce } else { 0.1 }, dt); }
+            else { *s = Spring { x: goal, v: 0. }; }
+        }
+        moving
+    }
+}
+fn smooth(a: f32, b: f32, v: f32) -> f32 {
+    let t = ((v - a) / (b - a)).clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
+impl App {
+    pub fn popup_at(&mut self, to: R) -> bool {
+        self.popup.to = to;
+        self.popup_surface()
+    }
+    pub fn popup_surface(&mut self) -> bool {
+        let p = &mut self.popup;
+        let moving = p.advance(self.dt, self.cfg.motion);
+        let axis = |c0: f32, h0: f32, c1: f32, h1: f32, e: f32, s: f32| {
+            let dh = h1 - h0;
+            let w = ((c1 - c0).abs() / dh.abs().max(1.)).clamp(0., 1.);
+            let q = e + (s - e) * w;
+            ((h0 + dh * q).max(0.5), c0 + (c1 - c0) * e + w * (c1 - c0).signum() * dh * (e - q))
+        };
+        let (a, b) = (p.from, p.to);
+        let (hx, cx) = axis(a.x + a.w / 2., a.w / 2., b.x + b.w / 2., b.w / 2., p.springs[3].x, p.springs[4].x);
+        let (hy, cy) = axis(a.y + a.h / 2., a.h / 2., b.y + b.h / 2., b.h / 2., p.springs[1].x, p.springs[2].x);
+        let far = p.springs[0].x.clamp(0., 1.);
+        let rad = hx.min(hy) + (18. - hx.min(hy)) * smooth(0.55, 0.85, far);
+        // Words come once the pane is large enough to hold them.
+        let content = p.open && (!moving || far >= 0.8 && hx >= b.w * 0.47 && hy >= b.h * 0.47);
+        self.animating |= moving;
+        let pane = if moving { r(cx - hx, cy - hy, hx * 2., hy * 2.) } else { b };
+        let on_film = self.pl.as_ref().is_some_and(|p| p.visible);
+        // Glass from the first moment to the last; what it costs to make anew for every size is only its edge.
+        if moving && self.cfg.glass > 0 && !on_film { self.sheet(pane, rad.max(1.), C(0x25252a, 0.96)); }
+        else if moving {
+            // On its way back it melts into the button instead of vanishing there.
+            let k = if self.popup.open { 1. } else { smooth(0., 0.3, far) };
+            // Over the film it is as clear from the first moment as it is at rest. The film under it is bent by the video
+            // engine, which shows that with its next picture; the pane does not wait for it.
+            if self.cfg.glass > 0 && on_film && self.glass_film() {
+                let q = self.g.place(pane);
+                if k > 0.5 && self.over.len() < 3 { self.over.push((q, corner(rad, &q))); }
+                self.g.fill(pane, rad.max(1.), C(0x25252a, if self.cfg.glass == 1 { 0.56 } else { 0.64 } * k));
+                if self.cfg.look.rim { self.g.rim(pane, rad.max(1.), k); }
+            } else {
+                self.g.fill(pane, rad.max(1.), C(0x25252a, 0.94 * k)); self.g.stroke(pane, rad.max(1.), C(0xffffff, 0.24 * k), 1.);
+            }
+        }
+        else if self.popup.open { self.sheet(b, 18., C(0x25252a, 0.96)); }
+        content
+    }
+}
+
 /// Everything needed to draw one size of panel at one place.
 struct Lens { copy: ID2D1Bitmap1, brush: ID2D1ImageBrush, glow: ID2D1ImageBrush, used: u32, _keep: Vec<ID2D1Effect> }
 #[derive(Default)]
@@ -35,6 +153,7 @@ fn shine(w: usize, h: usize, at: (f32, f32), size: (f32, f32), rad: f32, wide: f
     for y in 0..h {
         for x in 0..w {
             let (dx, dy) = (x as f32 + 0.5 - at.0 - hw, y as f32 + 0.5 - at.1 - hh);
+            if deep(dx, dy, hw, hh, rad.max(2. * wide)) { continue }
             let (out, nx, ny) = rim_at(dx, dy, hw, hh, rad);
             let d = -out / wide;
             if !(-0.6..2.).contains(&d) { continue }
@@ -46,6 +165,8 @@ fn shine(w: usize, h: usize, at: (f32, f32), size: (f32, f32), rad: f32, wide: f
     }
     px
 }
+/// Too far inside for the edge to matter, which is most of a large pane.
+fn deep(dx: f32, dy: f32, hw: f32, hh: f32, edge: f32) -> bool { hw - dx.abs() > edge && hh - dy.abs() > edge }
 /// Distance to the edge, below zero inside, and the way out from there, for a point seen from the middle.
 fn rim_at(dx: f32, dy: f32, hw: f32, hh: f32, rad: f32) -> (f32, f32, f32) {
     let (qx, qy) = (dx.abs() - hw + rad, dy.abs() - hh + rad);
@@ -54,11 +175,12 @@ fn rim_at(dx: f32, dy: f32, hw: f32, hh: f32, rad: f32) -> (f32, f32, f32) {
 /// Where each point of the panel looks: red is sideways, green up and down, the middle grey is straight ahead.
 fn map(w: usize, h: usize, at: (f32, f32), size: (f32, f32), rad: f32, edge: f32) -> Vec<u8> {
     let table: Vec<f32> = (0..256).map(|i| throw(i as f32 / 255.)).collect();
-    let mut px = vec![0; w * h * 4];
+    let mut px = [128, 128, 128, 255].repeat(w * h);
     let (hw, hh) = (size.0 / 2., size.1 / 2.);
     for y in 0..h {
         for x in 0..w {
             let (dx, dy) = (x as f32 + 0.5 - at.0 - hw, y as f32 + 0.5 - at.1 - hh);
+            if deep(dx, dy, hw, hh, rad.max(edge)) { continue }
             let (out, nx, ny) = rim_at(dx, dy, hw, hh, rad);
             let k = if out > 1. || -out >= edge { 0. } else { table[((-out / edge).max(0.) * 255.) as usize] };
             let c = |d: f32, n: f32| (127.5 - 127.5 * k * n * d.signum()).round() as u8;
@@ -88,7 +210,11 @@ impl Gfx {
             // A clear drop runs over writing, which has to stay readable.
             let (edge, far) = if blur < 0.5 * self.scale { (edge * 0.6, far * 0.42) } else { (edge, far) };
             let copy = bitmap(None)?;
-            let map = bitmap(Some(&map(size.0 as usize, size.1 as usize, at, a, rad, edge)))?;
+            // Both are worked out side by side: a growing pane needs them anew for every frame.
+            let (w, h, scale) = (size.0 as usize, size.1 as usize, self.scale);
+            let (bent, lit) = std::thread::scope(|s| { let lit = s.spawn(move || shine(w, h, at, a, rad, 1.15 * scale)); (map(w, h, at, a, rad, edge), lit.join().unwrap_or_default()) });
+            if lit.len() < w * h * 4 { return Err(windows::Win32::Foundation::E_FAIL.into()) }
+            let map = bitmap(Some(&bent))?;
             let mut keep = vec![];
             let mut make = |id: &GUID, inputs: &[&ID2D1Image], values: &[(u32, D2D1_PROPERTY_TYPE, Vec<u8>)]| -> Result<ID2D1Image> {
                 let e = self.dc.CreateEffect(id)?;
@@ -109,7 +235,7 @@ impl Gfx {
             let mut hot = vivid(5., 1.5);
             for o in 0..3 { hot[16 + o] = 0.34; }
             let hot = make(&CLSID_D2D1ColorMatrix, &[&moved], &matrix(hot))?;
-            let light: ID2D1Image = bitmap(Some(&shine(size.0 as usize, size.1 as usize, at, a, rad, 1.15 * self.scale)))?.cast()?;
+            let light: ID2D1Image = bitmap(Some(&lit))?.cast()?;
             let glow = make(&CLSID_D2D1Composite, &[&light, &hot], &[(0, pick, (D2D1_COMPOSITE_MODE_SOURCE_IN.0 as u32).to_le_bytes().into())])?;
             let brush = |i: &ID2D1Image| self.dc.CreateImageBrush(i, &D2D1_IMAGE_BRUSH_PROPERTIES { sourceRectangle: D2D_RECT_F { left: 0., top: 0., right: size.0 as f32, bottom: size.1 as f32 }, extendModeX: D2D1_EXTEND_MODE_CLAMP, extendModeY: D2D1_EXTEND_MODE_CLAMP, interpolationMode: D2D1_INTERPOLATION_MODE_LINEAR }, None);
             let (brush, glow) = (brush(&out)?, brush(&glow)?);
@@ -302,11 +428,20 @@ impl App {
             s += &format!(",x{i}={:.1},y{i}={:.1},w{i}={:.1},h{i}={:.1},r{i}={:.1}", a.x * k, a.y * k, a.w * k, a.h * k, rad * k);
         }
         if over.is_empty() { s.clear(); }
-        if s == self.over_sent { return }
+        // Made ready while the film runs, so that the first menu does not have to wait for it.
+        let early = s.is_empty() && !self.glass_loaded && self.cfg.glass > 0 && self.pl.as_ref().is_some_and(|p| p.visible && p.time > 0.5) && self.glass_film();
+        if s == self.over_sent && !early { return }
+        // The engine answers once for every picture of the film: what comes quicker only piles up in front of it.
+        if self.over_at.elapsed().as_millis() < 30 { self.animating = true; return }
         let Some(m) = &self.mpv else { return self.over_sent.clear() };
-        if s.is_empty() { m.set("glsl-shaders", ""); } else {
-            m.set("glsl-shader-opts", &s);
-            if self.over_sent.is_empty() { m.set("glsl-shaders", &crate::env::DATA.join("glass.glsl").to_string_lossy()); }
+        self.over_at = std::time::Instant::now();
+        if s.is_empty() {
+            m.cmd(&["set", "glsl-shader-opts", "w0=0,h0=0,w1=0,h1=0,w2=0,h2=0"]);
+        } else { m.cmd(&["set", "glsl-shader-opts", &s]); }
+        if !self.glass_loaded && (early || !s.is_empty()) {
+            let path = crate::env::DATA.join("glass.glsl");
+            m.cmd(&["set", "glsl-shaders", &path.to_string_lossy()]);
+            self.glass_loaded = true;
         }
         self.over_sent = s;
     }
@@ -315,6 +450,31 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn menu_finishes_after_elapsed_time_even_if_frames_are_late() {
+        let mut popup = Popup::default();
+        popup.start(r(20., 20., 44., 44.));
+        popup.started = Some(std::time::Instant::now() - std::time::Duration::from_millis(230));
+        assert!(!popup.advance(0.001, true));
+        assert!(popup.springs.iter().all(|s| s.x == 1. && s.v == 0.));
+        popup.open = false;
+        assert!(popup.advance(0.016, true));
+    }
+    #[test]
+    fn menu_spring_reverses_and_settles_without_resetting() {
+        let mut s = Spring::default();
+        for _ in 0..10 { s.step(1., 0.43 * 0.45, 0.47, 1. / 120.); }
+        assert!(s.x > 0.);
+        for _ in 0..240 { s.step(0., 0.25, 0.1, 1. / 120.); }
+        assert_eq!(s.x, 0.);
+        assert_eq!(s.v, 0.);
+    }
+    #[test]
+    fn a_pane_is_quick_to_make() {
+        let t = std::time::Instant::now();
+        for i in 0..20 { let (w, h) = (400. + i as f32, 410.); map(440, 450, (20., 20.), (w, h), 23., 38.); shine(440, 450, (20., 20.), (w, h), 23., 1.4); }
+        println!("one pane in {:.2} ms", t.elapsed().as_secs_f32() * 50.);
+    }
     #[test]
     fn edges_look_inwards() {
         let m = map(120, 60, (10., 10.), (100., 40.), 12., 12.);

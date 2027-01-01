@@ -230,8 +230,59 @@ impl App {
         self.save_cfg();
     }
     pub fn load_font(&mut self) {
-        if self.cfg.sub_font.is_empty() { return }
-        if let Ok(d) = std::fs::read(DATA.join("fonts").join(&self.cfg.sub_font)) { self.g.own_font(Some(&d)); }
+        if !self.cfg.sub_font.is_empty()
+            && let Ok(d) = std::fs::read(DATA.join("fonts").join(&self.cfg.sub_font))
+        {
+            self.g.own_font(Some(&d));
+        }
+        if !self.cfg.ui_font_ar.is_empty()
+            && let Ok(d) = std::fs::read(DATA.join("fonts").join(&self.cfg.ui_font_ar))
+        {
+            self.g.set_ar_font(Some(&d));
+        }
+        if !self.cfg.ui_font_en.is_empty()
+            && let Ok(d) = std::fs::read(DATA.join("fonts").join(&self.cfg.ui_font_en))
+        {
+            self.g.set_en_font(Some(&d));
+        }
+    }
+    pub fn pick_ui_font(&mut self, ar: bool) {
+        let (tx, owner) = (self.tx.clone(), self.hwnd.0 as isize);
+        std::thread::spawn(move || {
+            let Some(p) = ask_file(owner) else { return };
+            let ok = std::fs::metadata(&p).is_ok_and(|m| m.len() < 80 << 20);
+            let data = if ok { std::fs::read(&p).unwrap_or_default() } else { vec![] };
+            let ext = p.extension().map(|e| e.to_string_lossy().to_lowercase()).unwrap_or_default();
+            let _ = tx.send(Box::new(move |a: &mut App| a.take_ui_font(ar, &data, &ext)) as Job);
+            crate::env::wake();
+        });
+    }
+    pub fn take_ui_font(&mut self, ar: bool, data: &[u8], ext: &str) {
+        let kind = if ar { "ui_ar" } else { "ui_en" };
+        let name = format!("{kind}.{}", if ext == "otf" || ext == "ttc" { ext } else { "ttf" });
+        let ok = if ar { self.g.set_ar_font(Some(data)) } else { self.g.set_en_font(Some(data)) };
+        if data.is_empty() || !ok { return self.say("الملف هذا ما هو خط صالح") }
+        let dir = DATA.join("fonts");
+        let _ = std::fs::create_dir_all(&dir);
+        let old = if ar { self.cfg.ui_font_ar.clone() } else { self.cfg.ui_font_en.clone() };
+        if old != name && !old.is_empty() { let _ = std::fs::remove_file(dir.join(&old)); }
+        if std::fs::write(dir.join(&name), data).is_err() { self.say("ما قدرنا نحفظ الخط"); }
+        if ar { self.cfg.ui_font_ar = name; } else { self.cfg.ui_font_en = name; }
+        self.save_cfg();
+        self.say("تم تغيير خط الواجهة");
+    }
+    pub fn drop_ui_font(&mut self, ar: bool) {
+        if ar {
+            self.g.set_ar_font(None);
+            let _ = std::fs::remove_file(DATA.join("fonts").join(&self.cfg.ui_font_ar));
+            self.cfg.ui_font_ar.clear();
+        } else {
+            self.g.set_en_font(None);
+            let _ = std::fs::remove_file(DATA.join("fonts").join(&self.cfg.ui_font_en));
+            self.cfg.ui_font_en.clear();
+        }
+        self.save_cfg();
+        self.say("رجع الخط الافتراضي");
     }
     fn drop_font(&mut self) {
         self.g.own_font(None);

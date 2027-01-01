@@ -207,9 +207,25 @@ impl App {
             }
         }
         if self.page != Page::Details { self.field(Field::Search, search, "ابحث بالاسم أو بوصف القصة، أو الصق رابطًا", icons::SEARCH); }
-        let user = self.core.read().ctx.profile.auth.is_some();
         self.button(r(20., 18., 44., 44.), icons::FULL, "", false, crate::toggle_fullscreen);
-        self.button(r(72., 18., 44., 44.), icons::USER, "", user, |a| a.account());
+        let av_btn = r(72., 18., 44., 44.);
+        let av_hov = self.hov(av_btn);
+        let my_name = self.profile_name();
+        let my_av = self.cfg.avatar;
+        let my_av_url = self.cfg.avatar_url.clone();
+        if av_hov { self.g.circle(av_btn.x + 22., av_btn.y + 22., 24., ACC); }
+        crate::friends::draw_avatar(&self.g, &mut self.img, av_btn.grow(-2.), my_av, &my_av_url, &my_name, Some(!self.cfg.appear_offline), true);
+        if av_hov {
+            self.g.circle(av_btn.x + 22., av_btn.y + 22., 20., C(0, 0.62));
+            self.g.icon(icons::PEN, av_btn.x + 22., av_btn.y + 22., 20., HI, false);
+        }
+        // Where it really is: for English the page is mirrored, but no longer when the click comes.
+        let from = self.g.place(av_btn);
+        self.hit(av_btn, move |a| {
+            a.modal = Modal::Account;
+            a.focus = None;
+            a.popup.start(from);
+        });
         if pen { self.button(r(124., 18., 44., 44.), icons::PEN, "", self.studio, |a| if a.studio { a.studio = false } else { a.open_studio() }); }
         if party {
             let a = r(if pen { 176. } else { 124. }, 18., 44., 44.);

@@ -7,7 +7,7 @@ pub enum Kind { Service(usize), Person, Set }
 /// A page with a heading and a grid; index 0 films, 1 series.
 pub struct Listing { pub kind: Kind, pub title: String, pub pic: String, pub bg: String, pub years: String, pub tab: usize, pub cards: [Rc<Vec<Rc<Card>>>; 2], pub loading: [bool; 2], pub next: [Option<String>; 2] }
 #[derive(Default)]
-pub struct Extra { pub id: String, pub cast: Rc<Vec<Person>>, pub set: Option<(String, Rc<Vec<Rc<Card>>>)>, pub similar: Rc<Vec<Rc<Card>>>, pub offers: Rc<Vec<Offer>> }
+pub struct Extra { pub id: String, pub cast: Rc<Vec<Person>>, pub set: Option<(String, Rc<Vec<Rc<Card>>>)>, pub similar: Rc<Vec<Rc<Card>>>, pub offers: Rc<Vec<Offer>>, pub warmed_people: std::collections::HashSet<String> }
 /// The source a title was last watched from.
 #[derive(serde::Serialize, serde::Deserialize, Clone, Default)]
 #[serde(default)]
@@ -67,12 +67,12 @@ impl App {
     }
     pub fn load_anime(&mut self) {
         if !self.cfg.anime || self.page != Page::Home || self.pl.is_some() || self.t0.elapsed().as_millis() < 1200 { return }
-        // Once more after a while, should the net have been away.
-        if self.anime_at.is_some_and(|t| self.anime.iter().all(|v| !v.is_empty()) || t.elapsed().as_secs() < 60) { return }
+        // Once more after a while, should the net have been away; and some hours later, for what is new.
+        if self.anime_at.is_some_and(|t| t.elapsed().as_secs() < if self.anime.iter().all(|v| !v.is_empty()) { 6 * 3600 } else { 60 }) { return }
         self.anime_at = Some(std::time::Instant::now());
         self.spawn(async move {
-            let (a, b) = futures::join!(extra::anime(false), extra::anime(true));
-            Box::new(move |x: &mut App| x.anime = [x.cards_of(a), x.cards_of(b)]) as Job
+            let [a, b] = extra::anime().await;
+            Box::new(move |x: &mut App| if !a.is_empty() || x.anime[0].is_empty() { x.anime = [x.cards_of(a), x.cards_of(b)] }) as Job
         });
     }
     /// After a change of language or country.
@@ -120,15 +120,33 @@ impl App {
         let new = !self.lists.contains_key(&key);
         self.show_list(key.clone(), Self::blank(Kind::Person, name.clone(), photo));
         if !new { return }
+        // Fast pass (~500 ms) via JustWatch so cards appear almost immediately.
+        let (n_fast, k_fast) = (name.clone(), key.clone());
         self.spawn(async move {
-            let [m, s] = extra::works(&name).await;
+            let [m, s] = extra::works_fast_jw(&n_fast).await;
             Box::new(move |a: &mut App| {
-                let cards = [a.cards_of(m), a.cards_of(s)];
-                let Some(l) = a.lists.get_mut(&key) else { return };
-                if cards[0].is_empty() { l.tab = 1; }
-                (l.cards, l.loading) = (cards, [false; 2]);
+                let (cm, cs) = (a.cards_of(m), a.cards_of(s));
+                let Some(l) = a.lists.get_mut(&k_fast) else { return };
+                if l.cards[0].is_empty() && !cm.is_empty() { l.cards[0] = cm; l.loading[0] = false; }
+                if l.cards[1].is_empty() && !cs.is_empty() { l.cards[1] = cs; l.loading[1] = false; }
+                if l.tab == 0 && l.cards[0].is_empty() && !l.cards[1].is_empty() { l.tab = 1; }
             }) as Job
         });
+        // Full TMDB pass in parallel (takes the place of the quick results).
+        for (tab, ty) in [(0usize, "movie"), (1usize, "series")] {
+            let (name, key) = (name.clone(), key.clone());
+            self.spawn(async move {
+                let got = extra::works_kind(&name, ty).await;
+                Box::new(move |a: &mut App| {
+                    let cards = a.cards_of(got);
+                    let Some(l) = a.lists.get_mut(&key) else { return };
+                    // In place of the quick ones, which also hold titles that only sound like the name.
+                    if !cards.is_empty() { l.cards[tab] = cards; }
+                    l.loading[tab] = false;
+                    if l.tab == 0 && !l.loading[0] && l.cards[0].is_empty() && !l.cards[1].is_empty() { l.tab = 1; }
+                }) as Job
+            });
+        }
     }
     /// The series that film `seed` belongs to.
     pub fn open_set(&mut self, seed: String) {
@@ -233,31 +251,38 @@ impl App {
         self.unclip();
         if self.hov(area) && len > w { self.arrows("svcrow", off, len, 0., w, y + 48. + th / 2.); }
     }
-    /// Rows under a title's buttons, between `l` and `w`; returns the height used.
-    pub fn title_rows(&mut self, y0: f32, l: f32, w: f32) -> f32 {
+    /// "Watch on" streaming services row; returns the height used.
+    pub fn offers_row(&mut self, y0: f32, l: f32, w: f32) -> f32 {
+        self.load_extra();
+        if self.extra.id != self.det.id || !self.cfg.offers { return 0. }
+        let offers = self.extra.offers.clone();
+        if offers.is_empty() { return 0. }
+        let mut y = y0;
+        self.g.text("المشاهدة على", r(l + 40., y, w - l - 80., 24.), t(15., W::Bold, DIM));
+        y += 32.;
+        let mut x = w - 44.;
+        for o in offers.iter() {
+            let tw = self.g.measure(&o.name, 300., t(15., W::Bold, HI).verbatim()).0;
+            if x - tw - 62. < l + 30. { x = w - 44.; y += 52.; }
+            let a = r(x - tw - 62., y, tw + 62., 44.);
+            self.g.fill(a, 14., C(0xffffff, if self.hov(a) { 0.17 } else { 0.08 }));
+            let ic = r(a.right() - 38., a.y + 7., 30., 30.);
+            if let Some((b, f)) = self.img.get(&o.icon, 100) { self.g.image(&b, ic, 7., f, false); if f < 1. { self.animating = true; } }
+            self.g.text(&o.name, r(a.x + 10., a.y, tw + 4., a.h), t(15., W::Bold, HI).mid().verbatim());
+            let url = o.url.clone();
+            self.hit(a, move |_| crate::open_url(&url));
+            x = a.x - 10.;
+        }
+        y + 62. - y0
+    }
+    /// Rows under a title's buttons/episodes, between `l` and `w`; returns the height used.
+    pub fn title_rows(&mut self, y0: f32, l: f32, w: f32, with_offers: bool) -> f32 {
         self.load_extra();
         let mut y = y0;
         let c = self.cfg.clone();
-        let (cast, set, similar, offers) = (self.extra.cast.clone(), self.extra.set.clone(), self.extra.similar.clone(), self.extra.offers.clone());
+        let (cast, set, similar) = (self.extra.cast.clone(), self.extra.set.clone(), self.extra.similar.clone());
         if self.extra.id != self.det.id { return 0. }
-        if c.offers && !offers.is_empty() {
-            self.g.text("المشاهدة على", r(l + 40., y, w - l - 80., 24.), t(15., W::Bold, DIM));
-            y += 32.;
-            let mut x = w - 44.;
-            for o in offers.iter() {
-                let tw = self.g.measure(&o.name, 300., t(15., W::Bold, HI).verbatim()).0;
-                if x - tw - 62. < l + 30. { x = w - 44.; y += 52.; }
-                let a = r(x - tw - 62., y, tw + 62., 44.);
-                self.g.fill(a, 14., C(0xffffff, if self.hov(a) { 0.17 } else { 0.08 }));
-                let ic = r(a.right() - 38., a.y + 7., 30., 30.);
-                if let Some((b, f)) = self.img.get(&o.icon, 100) { self.g.image(&b, ic, 7., f, false); if f < 1. { self.animating = true; } }
-                self.g.text(&o.name, r(a.x + 10., a.y, tw + 4., a.h), t(15., W::Bold, HI).mid().verbatim());
-                let url = o.url.clone();
-                self.hit(a, move |_| crate::open_url(&url));
-                x = a.x - 10.;
-            }
-            y += 66.;
-        }
+        if with_offers { y += self.offers_row(y, l, w); }
         if c.cast && !cast.is_empty() { y += self.cast_row(&cast, y, l, w); }
         if c.set_row && let Some((name, cards)) = set && cards.len() > 1 {
             // The whole series on a page of its own.
@@ -293,6 +318,10 @@ impl App {
             // Roles are in Latin letters; they line up with the name above.
             self.g.text(&p.role, r(a.x, a.bottom() + 30., pw, 20.), t(12., W::Medium, DIM).body());
             let (n, u) = (p.name.clone(), p.photo.clone());
+            if hv && self.extra.warmed_people.insert(n.clone()) {
+                let wname = n.clone();
+                RT.spawn(async move { let _ = extra::works(&wname).await; });
+            }
             self.hit(whole, move |a| a.open_person(n.clone(), u.clone()));
         }
         self.unclip();

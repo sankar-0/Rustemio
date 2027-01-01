@@ -82,7 +82,7 @@ impl C {
             0xd6d6da | 0xd0d0d6 | 0xdcdce0 => p.soft, 0xa3a3ab | 0x9a9aa2 => p.muted, 0x74747d => p.dim, 0xfffffd => 0xffffff, o => o,
         }
     }
-    fn d2d(self) -> D2D1_COLOR_F {
+    pub fn d2d(self) -> D2D1_COLOR_F {
         let hex = self.hex();
         let f = |s: u32| ((hex >> s) & 255) as f32 / 255.;
         D2D1_COLOR_F { r: f(16), g: f(8), b: f(0), a: self.1 }
@@ -135,6 +135,8 @@ pub struct Gfx {
     family: HSTRING,
     loader: IDWriteInMemoryFontFileLoader,
     own: Option<(IDWriteFontCollection1, HSTRING)>,
+    ar_own: Option<(IDWriteFontCollection1, HSTRING)>,
+    en_own: Option<(IDWriteFontCollection1, HSTRING)>,
     /// A plain face for the English interface; Thmanyah's Latin letters are ornate and tire the eye in menus.
     latin: HSTRING,
     /// Labels without the elongated letterforms.
@@ -184,6 +186,22 @@ impl Gfx {
     }
     /// Name of the user's font.
     pub fn own_name(&self) -> Option<String> { self.own.as_ref().map(|o| o.1.to_string()) }
+    pub fn set_ar_font(&mut self, file: Option<&[u8]>) -> bool {
+        let made = file.map(|f| collect(&self.dw, &self.loader, &[f]));
+        if matches!(made, Some(Err(_))) { return false }
+        self.ar_own = made.and_then(|m| m.ok());
+        self.layouts.borrow_mut().clear();
+        true
+    }
+    pub fn set_en_font(&mut self, file: Option<&[u8]>) -> bool {
+        let made = file.map(|f| collect(&self.dw, &self.loader, &[f]));
+        if matches!(made, Some(Err(_))) { return false }
+        self.en_own = made.and_then(|m| m.ok());
+        self.layouts.borrow_mut().clear();
+        true
+    }
+    pub fn ar_font_name(&self) -> Option<String> { self.ar_own.as_ref().map(|o| o.1.to_string()) }
+    pub fn en_font_name(&self) -> Option<String> { self.en_own.as_ref().map(|o| o.1.to_string()) }
     pub fn new(hwnd: HWND, pw: u32, ph: u32, scale: f32) -> Result<Gfx> {
         unsafe {
             let mut dev = None;
@@ -225,7 +243,7 @@ impl Gfx {
             let brush = dc.CreateSolidColorBrush(&C(0, 1.).d2d(), None)?;
             dc.SetTextAntialiasMode(D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE);
             let mut g = Gfx {
-                dc, swap, dcomp, _target: target, _visual: visual, dw, fonts, family, loader, own: None, latin, straight: Cell::new(false), brush, wide,
+                dc, swap, dcomp, _target: target, _visual: visual, dw, fonts, family, loader, own: None, ar_own: None, en_own: None, latin, straight: Cell::new(false), brush, wide,
                 layouts: Default::default(), icons: Default::default(), scale, w: 0., h: 0., mirror: Cell::new(None), clips: Default::default(), layers: Cell::new(0), lenses: Default::default(),
             };
             g.bind(pw, ph)?;
@@ -286,6 +304,22 @@ impl Gfx {
         };
         self.layers.set(self.layers.get() + 1);
         unsafe { self.dc.PushLayer(&lp, None) }
+    }
+    /// Everything drawn until `unfade` melts away downwards, from `from` to nothing at `to`.
+    pub fn melt(&self, a: R, from: f32, to: f32) {
+        let a = self.place(a);
+        // An even slope shows where it starts and where it ends; this one sets off and lands softly.
+        let stops: Vec<D2D1_GRADIENT_STOP> = (0..=8).map(|i| { let t = i as f32 / 8.; D2D1_GRADIENT_STOP { position: t, color: C(0xffffff, 1. - t * t * (3. - 2. * t)).d2d() } }).collect();
+        let p = D2D1_LINEAR_GRADIENT_BRUSH_PROPERTIES { startPoint: Vector2 { X: a.x, Y: from }, endPoint: Vector2 { X: a.x, Y: to } };
+        let mut lp = D2D1_LAYER_PARAMETERS1 { contentBounds: a.d2d(), opacity: 1., maskTransform: Matrix3x2::identity(), ..Default::default() };
+        self.layers.set(self.layers.get() + 1);
+        unsafe {
+            let rt: &ID2D1RenderTarget = &self.dc;
+            let mask: Option<ID2D1Brush> = rt.CreateGradientStopCollection(&stops, D2D1_GAMMA_2_2, D2D1_EXTEND_MODE_CLAMP).and_then(|s| self.dc.CreateLinearGradientBrush(&p, None, &s)).and_then(|b| b.cast()).ok();
+            lp.opacityBrush = std::mem::ManuallyDrop::new(mask);
+            self.dc.PushLayer(&lp, None);
+            std::mem::ManuallyDrop::drop(&mut lp.opacityBrush);
+        }
     }
     pub fn unfade(&self) { self.layers.set(self.layers.get() - 1); unsafe { self.dc.PopLayer() } }
     pub fn push_clip(&self, a: R) { let a = self.place(a); self.clips.borrow_mut().push(a); unsafe { self.dc.PushAxisAlignedClip(&a.d2d(), D2D1_ANTIALIAS_MODE_ALIASED) } }
@@ -370,6 +404,22 @@ impl Gfx {
         let (ox, oy) = (a.x + (a.w - b.w * k) / 2., a.y + (a.h - b.h * k) * if top { 0.15 } else { 0.5 });
         self.blit(b, a, rad, alpha, k, ox, oy);
     }
+    /// Draws `b` cropped to cover inside a true circle centered in `a` (unaffected by global corner roundness).
+    pub fn image_circle(&self, b: &Bmp, a: R, alpha: f32, top: bool) {
+        let a = self.place(a);
+        let k = (a.w / b.w).max(a.h / b.h);
+        let (ox, oy) = (a.x + (a.w - b.w * k) / 2., a.y + (a.h - b.h * k) * if top { 0.15 } else { 0.5 });
+        unsafe {
+            b.brush.SetTransform(&Matrix3x2 { M11: k, M12: 0., M21: 0., M22: k, M31: ox, M32: oy });
+            b.brush.SetOpacity(alpha);
+            let el = D2D1_ELLIPSE {
+                point: Vector2 { X: a.x + a.w / 2., Y: a.y + a.h / 2. },
+                radiusX: a.w / 2.,
+                radiusY: a.h / 2.,
+            };
+            self.dc.FillEllipse(&el, &b.brush);
+        }
+    }
     /// Whole image inside `a`, hugging its right edge.
     pub fn contain(&self, b: &Bmp, a: R, alpha: f32, center: bool) {
         let k = (a.w / b.w).min(a.h / b.h);
@@ -406,7 +456,13 @@ impl Gfx {
                     self.dw.CreateTextFormat(n, c, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, st.size, w!("ar"))?
                 } else if plain {
                     let weight = match st.w { W::Medium => DWRITE_FONT_WEIGHT_NORMAL, W::Bold => DWRITE_FONT_WEIGHT_SEMI_BOLD, W::Black => DWRITE_FONT_WEIGHT_BOLD };
-                    self.dw.CreateTextFormat(&self.latin, None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, st.size, w!("en"))?
+                    if let Some((c, n)) = &self.en_own {
+                        self.dw.CreateTextFormat(n, c, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, st.size, w!("en"))?
+                    } else {
+                        self.dw.CreateTextFormat(&self.latin, None, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, st.size, w!("en"))?
+                    }
+                } else if let Some((c, n)) = &self.ar_own {
+                    self.dw.CreateTextFormat(n, c, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, st.size, w!("ar"))?
                 } else { self.dw.CreateTextFormat(&self.family, &self.fonts, weight, DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, st.size, w!("ar"))? };
                 let rtl = is_arabic(s);
                 if rtl { f.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT)?; }

@@ -30,7 +30,7 @@ pub struct Pl {
     pub menu: Menu, moved: Instant, sent: Instant, pub sub_done: bool, sub_lang: Option<String>, next_closed: bool, pub resume: f64, height: String, pub seek_to: Option<f64>,
     /// Subtitle line on screen, lines seen so far, and the moment the user marked as "heard".
     pub cue: String, pub seen: Vec<Cue>, pub mark: Option<f64>, pub sub_tab: u8, pub native: bool,
-    segs: Segs, chapters: Segs, zone: u8, lead: f64, skipped: u8, ahead: bool, jumped: bool,
+    segs: Segs, chapters: Segs, zone: u8, lead: f64, skipped: u8, ahead: bool, ahead_stream: bool, jumped: bool,
     /// The first frame arrived before the core had finished loading.
     early: bool,
     /// Taken over from what was prepared before the click.
@@ -62,6 +62,8 @@ pub struct Pl {
     pub flow: Option<f64>, flow_at: Instant, pub peers: u64,
     /// Times the source picked by hand was opened again, and when the next time is due.
     again: u8, again_at: Option<Instant>,
+    /// Resolved HTTP stream URL (used by Web Watch Party streaming proxy).
+    pub stream_url: String,
 }
 
 impl Pl {
@@ -215,7 +217,7 @@ impl App {
         Pl { phase: Phase::Find, visible: false, title, sub: String::new(), bg: None, logo: None, want: None, any: false, cur: None, queue: VecDeque::new(), tried: vec![], chosen: false, manual: false,
             since: now, begun: now, time: 0., dur: 0., cache: 0., paused: false, buffering: false, muted: false, tracks: vec![], speed: self.pl.as_ref().map_or(self.cfg.speed, |p| p.speed), scale: self.pl.as_ref().map_or(self.cfg.fit, |p| p.scale), sub_delay: 0.,
             menu: Menu::None, moved: now, sent: now, sub_done: false, sub_lang: None, next_closed: false, resume: 0., height: String::new(), seek_to: None,
-            was_ready: false, stall: now, stalls: 0, jumped_at: now, cue: String::new(), seen: vec![], mark: None, sub_tab: 0, native: false, segs: Segs::default(), chapters: Segs::default(), zone: 0, lead: 0., skipped: 0, ahead: false, jumped: false, early: false, own: None, ai: None, reader: None, fit: Default::default(), raw: String::new(), clicked: now, sub_warm: false, asking: false, panel: false, seasons: false, flow: None, flow_at: now, noted: false, placed: (-1., -1.), heard: false, at: 0., peers: 0, again: 0, again_at: None }
+            was_ready: false, stall: now, stalls: 0, jumped_at: now, cue: String::new(), seen: vec![], mark: None, sub_tab: 0, native: false, segs: Segs::default(), chapters: Segs::default(), zone: 0, lead: 0., skipped: 0, ahead: false, ahead_stream: false, jumped: false, early: false, own: None, ai: None, reader: None, fit: Default::default(), raw: String::new(), clicked: now, sub_warm: false, asking: false, panel: false, seasons: false, flow: None, flow_at: now, noted: false, placed: (-1., -1.), heard: false, at: 0., peers: 0, again: 0, again_at: None, stream_url: String::new() }
     }
     /// Sound languages to look for, the wanted one first: the setting, or else the title's own.
     fn sound(&self) -> String {
@@ -272,9 +274,9 @@ impl App {
         let (at, scale) = native_place(pos, size);
         if let Some(m) = &self.mpv { m.set("sub-pos", &format!("{at:.1}")); m.set("sub-scale", &format!("{scale:.3}")); }
     }
-    fn warm_mpv(&mut self) {
+    pub fn warm_mpv(&mut self) {
         self.mpv_idle = Instant::now();
-        if self.mpv.is_some() { return }
+        if self.mpv.is_some() || self.mpv_starting { return }
         let s = self.core.read().ctx.profile.settings.clone();
         let o: Vec<(&str, String)> = vec![
             ("vo", "gpu-next,gpu".into()), ("gpu-api", "d3d11".into()), ("profile", if self.cfg.fine { "high-quality" } else { "fast" }.into()),
@@ -296,7 +298,21 @@ impl App {
         if self.cfg.even { o.push(("af", "lavfi=[dynaudnorm=f=250:g=15:p=0.9:m=8]".into())); }
         if !matches!(s.subtitles_background_color.get(7..), Some("00")) { o.push(("sub-border-style", "background-box".into())); }
         if let Ok(f) = std::env::var("RUSTEMIO_MPV_LOG") { o.push(("log-file", f)); }
-        match Mpv::new(self.video.0 as isize, &o) { Ok(m) => { self.mpv = Some(m); self.film_glass = None; self.over_sent.clear(); } Err(e) => { if let Some(p) = &mut self.pl { p.phase = Phase::Failed(e); } } }
+        self.mpv_starting = true;
+        let (wid, tx) = (self.video.0 as isize, self.tx.clone());
+        std::thread::spawn(move || {
+            let at = Instant::now();
+            let result = Mpv::new(wid, &o);
+            crate::env::note(&format!("video engine initialized in {} ms", at.elapsed().as_millis()));
+            let _ = tx.send(Box::new(move |a: &mut App| {
+                a.mpv_starting = false;
+                match result {
+                    Ok(m) => { a.mpv = Some(m); a.film_glass = None; a.glass_loaded = false; a.over_sent.clear(); }
+                    Err(e) => if let Some(p) = &mut a.pl { p.phase = Phase::Failed(e); }
+                }
+            }) as Job);
+            crate::env::wake();
+        });
     }
     /// Best source of this title/episode, chosen automatically.
     pub fn play(&mut self, video: Option<String>) {
@@ -340,7 +356,7 @@ impl App {
         self.warm_mpv();
         add_trackers(&mut s.stream);
         // The file is opened at once instead of after the core has looked it up, unless it stands ready already.
-        if let Some(u) = self.server.url().and_then(|b| torrent_url(&b, &s.stream)) && !self.pre.as_ref().is_some_and(|x| !x.dead && x.url.as_ref() == Some(&u) && (x.start - start).abs() < 10.) {
+        if self.mpv.is_some() && let Some(u) = self.server.url().and_then(|b| torrent_url(&b, &s.stream)) && !self.pre.as_ref().is_some_and(|x| !x.dead && x.url.as_ref() == Some(&u) && (x.start - start).abs() < 10.) {
             self.race_warm(&s.stream, start);
             let sound = self.sound();
             if let Some(m) = &self.mpv { m.set("pause", "yes"); load(m, &u, start, &sound); }
@@ -380,7 +396,7 @@ impl App {
         // Torrents are tried from the first answer on; what the slower add-ons bring joins them, and the race waits for the better ones.
         let wait = if self.cfg.torrents && needs_server(&q.front()?.stream) { 0 } else { wait };
         // 4K was asked for and has not turned up yet: slower add-ons get a little longer.
-        let wait = if wait > 0 && self.cfg.quality >= 2160 && !self.det.srcs.iter().any(|s| s.playable && s.res >= 2160) { wait.max(3000) } else { wait };
+        let wait = if wait > 0 && self.want_quality() >= 2160 && !self.det.srcs.iter().any(|s| s.playable && s.res >= 2160) { wait.max(3000) } else { wait };
         (done || first > 850. || self.srcs_at.as_ref().is_some_and(|s| s.1.elapsed().as_millis() >= wait)).then_some(q)
     }
     /// The pointer rests on something that would play `video`.
@@ -453,6 +469,7 @@ impl App {
             _ => match self.server.url().and_then(|b| torrent_url(&b, &s.stream)) { Some(u) => u, None => return },
         };
         self.warm_mpv();
+        if self.mpv.is_none() { return; }
         let sound = self.sound();
         if let Some(m) = &self.mpv {
             m.set("demuxer-max-bytes", "16MiB");
@@ -573,6 +590,7 @@ impl App {
     }
     pub fn close_player(&mut self) {
         if self.pl.take().is_none() { return }
+        if self.discord_last.take().is_some() { self.discord.clear(); }
         if std::mem::take(&mut self.full_ours) && self.fullscreen.is_some() { crate::toggle_fullscreen(self); }
         self.race_park(None, None);
         self.in_use(None, false);
@@ -587,12 +605,22 @@ impl App {
         self.dirty = true;
     }
     pub fn play_next(&mut self) {
-        let (next, direct) = {
+        let (next, prepared) = {
             let c = self.core.read();
             let req = c.player.next_streams.as_ref().map(|r| r.request.clone());
             (c.player.next_video.clone(), c.player.next_stream.clone().zip(req))
         };
         let Some(v) = next else { return };
+        let preferred = self.want_quality();
+        let prepared = prepared.filter(|(stream, _)| {
+            let (rank, playable) = score(stream, preferred);
+            let res = crate::app::lines_of(stream);
+            playable && res == preferred && rank > 300.
+        });
+        let reuse = prepared.as_ref().map(|(stream, _)| stream)
+            .filter(|stream| needs_server(stream))
+            .or_else(|| self.pl.as_ref().and_then(Pl::source).map(|s| &s.stream)).cloned();
+        self.race_end(reuse.as_ref());
         self.core.send_to(CoreField::Player, Action::Player(ActionPlayer::NextVideo));
         if let Some(m) = &self.mpv { m.cmd(&["stop"]); }
         crate::show_video(self, false);
@@ -601,9 +629,8 @@ impl App {
         let (ty, id) = (self.det.ty.clone(), self.det.id.clone());
         self.load_details(&ty, &id, Some(v.id));
         self.pre = None;
-        self.race_end(None);
         // The addon's own pick for the next episode goes first, but it has to win like any other torrent.
-        if let Some((stream, req)) = direct {
+        if let Some((stream, req)) = prepared {
             let link = !needs_server(&stream);
             let s = Src { title: stream.name.clone().unwrap_or_default(), res: crate::app::lines_of(&stream), stream, req: Some(req), addon: String::new(), desc: String::new(), score: 900., playable: true, tongue: 0, thin: false };
             if let Some(v) = self.pl.as_ref().and_then(|p| p.want.clone()) { self.race_for(&v, [s.clone()]); }
@@ -634,6 +661,10 @@ impl App {
     }
 
     pub fn tick_player(&mut self) {
+        if self.pl.is_some() && self.mpv.is_none() {
+            if !self.pl.as_ref().is_some_and(|p| matches!(p.phase, Phase::Failed(_))) { self.warm_mpv(); }
+            return;
+        }
         let sound = self.sound();
         // mpv events
         let evs: Vec<Ev> = self.mpv.as_ref().map(|m| m.rx.try_iter().collect()).unwrap_or_default();
@@ -664,6 +695,7 @@ impl App {
         let (cur, want) = (p.cur.as_ref().map(|c| c.stream.source.clone()), p.want.clone().unwrap_or_default());
         // Another source is ready while this one is still opening.
         let behind = !p.manual && matches!(p.phase, Phase::Url | Phase::Open) && self.race_other(&want, cur.as_ref());
+        let quality = self.want_quality();
         let Some(p) = &mut self.pl else { return };
         match p.phase.clone() {
             Phase::Find => {
@@ -686,7 +718,9 @@ impl App {
                     return self.ask_source(want);
                 }
                 // Already prepared while the page was open.
-                let ready = self.pre.as_ref().filter(|x| !x.dead && x.url.is_some() && Some(&x.video) == want.as_ref()).map(|x| { let mut q = x.queue.clone(); q.push_front(x.src.clone()); q });
+                let ready = self.pre.as_ref()
+                    .filter(|x| !x.dead && x.url.is_some() && Some(&x.video) == want.as_ref() && self.auto_resolution(&self.det.ty, &self.det.id, x.src.res))
+                    .map(|x| { let mut q = x.queue.clone(); q.retain(|s| self.auto_resolution(&self.det.ty, &self.det.id, s.res)); q.push_front(x.src.clone()); q });
                 let (w, pick) = (want.unwrap_or_default(), self.cfg.pick as u128);
                 let mut start = ready;
                 if start.is_none() && !self.racing(&w) && let Some(q) = self.choose(&w, pick) {
@@ -716,10 +750,11 @@ impl App {
                     return;
                 }
                 let done = self.det.pending == 0 && self.det.addons_asked > 0;
-                let none = !self.det.srcs.iter().any(|s| s.playable);
+                let playable = self.det.srcs.iter().any(|s| s.playable);
+                let none = !self.det.srcs.iter().any(|s| s.playable && self.auto_resolution(&self.det.ty, &self.det.id, s.res));
                 let Some(p) = &mut self.pl else { return };
                 if none && ((done && self.det.ready) || p.since.elapsed().as_secs() > 25) {
-                    p.phase = Phase::Failed("ما لقينا مصدر تشغيل. ثبّت إضافة مصادر من صفحة الإضافات".into());
+                    p.phase = Phase::Failed(if playable { "المصادر المتاحة أعلى من جودة الأنمي المحددة. اختر مصدرًا يدويًا أو غيّر الجودة" } else { "ما لقينا مصدر تشغيل. ثبّت إضافة مصادر من صفحة الإضافات" }.into());
                     self.dirty = true;
                 }
             }
@@ -737,6 +772,7 @@ impl App {
                 };
                 match url {
                     Some(Ok(Some(u))) => {
+                        p.stream_url = u.clone();
                         if p.at > 0. { p.resume = p.at; } else if p.resume > 0. && offset == 0. { } else { p.resume = offset; }
                         eprintln!("url ready after {} ms", p.begun.elapsed().as_millis());
                         p.phase = Phase::Open;
@@ -774,7 +810,7 @@ impl App {
                 // One that is really coming in is left alone: starting over with another costs more. So does changing again and again.
                 let slow = p.flow.is_some_and(|f| f < 250e3);
                 // 4K needs more before its first picture.
-                let big = self.cfg.quality >= 2160 && p.cur.as_ref().is_some_and(|c| c.res >= 2160);
+                let big = quality >= 2160 && p.cur.as_ref().is_some_and(|c| c.res >= 2160);
                 let turn = p.tried.len().clamp(1, 3) as u128;
                 let limit = match (behind, slow) { (true, true) => 2500 * turn, (true, false) => 6500 * turn, _ if link => 9000, _ => 15000 } * if big { 2 } else { 1 };
                 if !link && p.flow_at.elapsed().as_millis() > 280 && let (Some(b), Some(h)) = (self.server.url(), p.cur.as_ref().and_then(|c| crate::race::hash_of(&c.stream))) {
@@ -946,12 +982,20 @@ impl App {
             if self.cfg.skip < 2 && let Some(v) = video { self.load_segs(&v); }
         }
         if self.cfg.skip == 1 && self.party_free() && self.pl.as_ref().is_some_and(|p| p.zone != zone && matches!(p.zone, 1 | 2) && p.skipped & p.zone == 0) { self.skip_now(); }
-        // The next episode's sources are fetched while this one is still ending.
-        if let Some(p) = &mut self.pl && p.dur > 300. && !p.ahead && p.time > p.segs.outro.filter(|o| *o > p.dur * 0.6).unwrap_or(p.dur - 40.) - 60. {
-            p.ahead = true;
+        if self.cfg.preload > 0 && self.pl.as_ref().is_some_and(|p| {
+            p.visible && !p.buffering && p.dur > 60. && (!p.ahead || !p.ahead_stream)
+                && p.time >= (p.dur - 140.).max(p.dur * 0.5)
+        }) {
             let (next, stream) = { let c = self.core.read(); (c.player.next_video.as_ref().map(|v| v.id.clone()), c.player.next_stream.clone()) };
-            if let Some(v) = next { self.prefetch(&self.det.ty, &self.det.id, Some(&v)); }
-            if let Some(s) = stream { self.race_warm(&s, 0.); }
+            if let Some(v) = next && !self.pl.as_ref().unwrap().ahead {
+                self.pl.as_mut().unwrap().ahead = true;
+                self.prefetch(&self.det.ty, &self.det.id, Some(&v));
+            }
+            let p = self.pl.as_ref().unwrap();
+            if !p.ahead_stream && p.time >= (p.dur - 75.).max(p.dur * 0.55) && let Some(s) = stream {
+                if self.auto_resolution(&self.det.ty, &self.det.id, crate::app::lines_of(&s)) { self.race_warm(&s, 0.); }
+                self.pl.as_mut().unwrap().ahead_stream = true;
+            }
         }
     }
     /// Holds the first picture with the list of subtitles open.
@@ -1023,7 +1067,16 @@ impl App {
     fn fit(&self, s: u8) { if let Some(m) = &self.mpv { m.set("panscan", if s == 1 { "1" } else { "0" }); m.set("keepaspect", if s == 2 { "no" } else { "yes" }); } }
     fn vol(&mut self, v: f64) { self.cfg.volume = v.clamp(0., self.cfg.vol_max as f64); if let Some(m) = &self.mpv { m.set("volume", &self.cfg.volume.to_string()); m.set("mute", "no"); } self.player_moved(); self.save_cfg(); }
     fn set_speed(&mut self, v: f64) { let v = v.clamp(0.25, 3.); if !self.party_do(|c| c.speed = v) { return } if let Some(p) = &mut self.pl { p.speed = v; } if let Some(m) = &self.mpv { m.set("speed", &v.to_string()); } }
-    pub fn menu(&mut self, x: Menu) { if let Some(p) = &mut self.pl { p.menu = if p.menu == x { Menu::None } else { x }; p.moved = Instant::now(); } }
+    pub fn menu(&mut self, x: Menu) {
+        if let Some(p) = &mut self.pl {
+            p.menu = if p.menu == x { Menu::None } else { x };
+            p.moved = Instant::now();
+            self.popup.open = p.menu != Menu::None;
+            if self.popup.open {
+                self.popup.start_at(x, r(self.g.w - 180., self.g.h - 82., 46., 46.));
+            }
+        }
+    }
     fn mute(&mut self) { if let Some(m) = &self.mpv { m.cmd(&["cycle", "mute"]); } self.player_moved(); }
     pub fn player_key(&mut self, vk: VIRTUAL_KEY) {
         let (long, short) = { let c = self.core.read(); let s = &c.ctx.profile.settings; (s.seek_time_duration as f64 / 1000., s.seek_short_time_duration as f64 / 1000.) };
@@ -1156,12 +1209,24 @@ impl App {
             self.knob(line(time / dur).right(), bar.y + 14., 46., 30., grip);
             if hov {
                 let f = (self.mouse.0 - bar.x) / bar.w;
-                let b = r((self.mouse.0 - 40.).clamp(8., w - 88.), bar.y - 36., 80., 28.);
-                self.g.fill(b, 8., ACC);
-                self.g.text(&clock(f as f64 * dur), b, t(14., W::Bold, ONA).center().mid());
+                let b = r((self.mouse.0 - 42.).clamp(8., w - 92.), bar.y - 42., 84., 32.);
+                // A drop that grows out of the line, runs after the pointer and lags a little.
+                let up = self.anim(key("tip", 0), 1.);
+                let q = self.glide("tip", (0., 0.), b);
+                let q = r(q.x, q.y + 22. * (1. - up), q.w, q.h * (0.4 + 0.6 * up));
+                self.g.fill(q.grow(2.), 18., C(0x000000, 0.25 * up));
+                self.g.fill(q, 16., ACC.a(up));
+                self.g.circle(self.mouse.0, bar.y - 6., 2.5 * up, ACC);
+                self.g.text(&clock(f as f64 * dur), q, t(14.5, W::Black, ONA.a(up)).center().mid());
+            } else {
+                // The next one grows where the pointer is then.
+                for i in 0..8 { self.anims.remove(&key("tip", 110 + i)); }
+                self.anims.remove(&key("tip", 0));
             }
         }
         self.slider(bar, |a, f, done| if let Some(p) = &mut a.pl { let to = f as f64 * p.dur; p.seek_to = Some(to); p.moved = Instant::now(); p.jumped_at = p.moved; if done { a.seek(to); } });
+        // Under the buttons: a menu comes out from behind its own and goes back there.
+        if menu != Menu::None { self.player_menu(menu, speed); self.g.mirror(None); } else if self.popup.active() { self.popup_surface(); }
         let y = h - 68. - up;
         let mut x = 28. + m;
         let mut b = |a: &mut App, i: &'static str, f: fn(&mut App)| { a.button(r(x, y, 46., 46.), i, "", false, f); x += 54.; };
@@ -1181,14 +1246,22 @@ impl App {
         self.g.text(&format!("{} / {}", clock(time), clock(dur)), r(x + 118., y, 220., 46.), t(15., W::Bold, HI).left().mid());
         let mut x = w - 74. - m;
         let fits = w > 930.;
-        let mut b = |a: &mut App, i: &'static str, f: fn(&mut App)| if fits { a.button(r(x, y, 46., 46.), i, "", false, f); x -= 54.; };
-        b(self, icons::FULL, crate::toggle_fullscreen);
-        b(self, icons::SUBS, |a| a.menu(Menu::Subs));
-        if self.cfg.party { b(self, icons::PARTY, |a| a.party_chat()); }
-        b(self, icons::AUDIO, |a| a.menu(Menu::Audio));
-        b(self, icons::SPEED, |a| a.menu(Menu::Speed));
-        if self.pl.as_ref().is_some_and(|p| p.want.is_some() && p.cur.as_ref().is_some_and(|c| c.req.is_some())) { b(self, icons::LIST, |a| a.open_sources()); }
-        b(self, icons::FIT, |a| {
+        let mut b = |a: &mut App, i: &'static str, of: Menu, f: fn(&mut App)| {
+            let q = r(x, y, 46., 46.);
+            if of != Menu::None { a.popup.spots[of as usize] = if fits { q } else { R::default() }; }
+            if !fits { return }
+            // Stays where it is, and lit, for as long as its menu is open.
+            if of != Menu::None { let k = a.anim(key("lit", of as usize), (menu == of) as u8 as f32); a.g.fill(q, 23., C(0xffffff, 0.16 * k)); }
+            a.button(q, i, "", false, f);
+            x -= 54.;
+        };
+        b(self, icons::FULL, Menu::None, crate::toggle_fullscreen);
+        b(self, icons::SUBS, Menu::Subs, |a| a.menu(Menu::Subs));
+        if self.cfg.party { b(self, icons::PARTY, Menu::Party, |a| a.party_chat()); }
+        b(self, icons::AUDIO, Menu::Audio, |a| a.menu(Menu::Audio));
+        b(self, icons::SPEED, Menu::Speed, |a| a.menu(Menu::Speed));
+        if self.pl.as_ref().is_some_and(|p| p.want.is_some() && p.cur.as_ref().is_some_and(|c| c.req.is_some())) { b(self, icons::LIST, Menu::Sources, |a| a.open_sources()); }
+        b(self, icons::FIT, Menu::None, |a| {
             let Some(p) = &mut a.pl else { return };
             p.scale = (p.scale + 1) % 3;
             let s = p.scale;
@@ -1196,7 +1269,6 @@ impl App {
             a.say(["ملاءمة", "ملء الشاشة", "تمديد"][s as usize]);
         });
         if !height.is_empty() && fits { self.g.text(&format!("{height}p"), r(x - 30., y, 70., 46.), t(14., W::Bold, MUTED).mid()); }
-        if menu != Menu::None { self.player_menu(menu, speed); self.g.mirror(None); }
         if self.pl.as_ref().is_some_and(|p| p.asking) {
             let bw = 210.;
             self.button(r((room - bw) / 2., h * 0.5 - 28., bw, 56.), icons::PLAY, "ابدأ المشاهدة", true, |a| a.start_now());
@@ -1398,7 +1470,7 @@ impl App {
         let w = 640f32.min(self.g.w - 56.);
         let h = (self.g.h - 200.).min(560.);
         let b = r(self.g.w - 28. - w, self.g.h - self.osd_h() - h, w, h);
-        self.sheet(b, 18., C(0x0d0d0f, 0.97));
+        if !self.popup_at(b) { self.hit(b, |_| {}); return; }
         self.hit(b, |_| {});
         self.g.mirror(crate::lang::en().then_some(b.x + b.right()));
         let tab = self.pl.as_ref().map(|p| p.sub_tab).unwrap_or(0);
@@ -1489,14 +1561,17 @@ impl App {
         self.scrolls.remove("src");
         self.menu(Menu::Sources);
     }
-    pub fn close_menu(&mut self) { if let Some(p) = &mut self.pl { p.menu = Menu::None; p.moved = Instant::now(); } }
+    pub fn close_menu(&mut self) { self.popup.open = false; if let Some(p) = &mut self.pl { p.menu = Menu::None; p.moved = Instant::now(); } }
     fn player_menu(&mut self, menu: Menu, speed: f64) {
+        if !self.popup.open {
+            self.popup.start_at(menu, r(self.g.w - 180., self.g.h - 82., 46., 46.));
+        }
         if menu == Menu::Party { if self.party.is_some() { self.party_menu(); } else { self.close_menu(); } return }
         if menu == Menu::Subs { return self.subs_menu() }
         if menu == Menu::Sources {
             let (w, h) = (480f32.min(self.g.w - 56.), (self.g.h - 200.).min(620.));
             let b = r(self.g.w - 28. - w, self.g.h - self.osd_h() - h, w, h);
-            self.sheet(b, 18., C(0x0d0d0f, 0.97));
+            if !self.popup_at(b) { self.hit(b, |_| {}); return; }
             self.hit(b, |_| {});
             self.g.mirror(crate::lang::en().then_some(b.x + b.right()));
             return self.sources(b);
@@ -1514,7 +1589,7 @@ impl App {
         }
         let bh = (items.len() as f32 * 44. + 70.).min(self.g.h - 230.);
         let b = r(self.g.w - 400., self.g.h - self.osd_h() - bh, 372., bh);
-        self.sheet(b, 18., C(0x0d0d0f, 0.97));
+        if !self.popup_at(b) { self.hit(b, |_| {}); return; }
         self.hit(b, |_| {});
         self.g.mirror(crate::lang::en().then_some(b.x + b.right()));
         self.g.text(if menu == Menu::Audio { "الصوت" } else { "سرعة التشغيل" }, r(b.x + 20., b.y + 14., b.w - 40., 34.), t(21., W::Black, HI));

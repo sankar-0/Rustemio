@@ -69,6 +69,28 @@ fn load<T: for<'de> serde::Deserialize<'de>>(key: &str) -> Option<T> {
     })
 }
 
+const TORRENTIO_MANIFEST: &str = r#"{"id":"com.stremio.torrentio.addon","version":"0.0.15","name":"Torrentio","description":"Provides torrent streams from scraped torrent providers. Currently supports YTS(+), EZTV(+), RARBG(+), 1337x(+), EXT(+), ThePirateBay(+), KickassTorrents(+), TorrentGalaxy(+), UIndex(+), Knaben(+), MagnetDL(+), HorribleSubs(+), NyaaSi(+), AnimeTosho(+), TokyoTosho(+), AniDex(+), nekoBT(+), Rutor(+), Rutracker(+), Comando(+), BluDV(+), MicoLeaoDublado(+), Torrent9(+), ilCorSaRoNeRo(+), MejorTorrent(+), Wolfmax4k(+), Cinecalidad(+), BestTorrents(+). To configure providers, RealDebrid/Premiumize/AllDebrid/DebridLink/EasyDebrid/Offcloud/TorBox/Put.io/HighWay support and other settings visit https://torrentio.strem.fun","catalogs":[],"resources":[{"name":"stream","types":["movie","series","anime"],"idPrefixes":["tt","kitsu"]}],"types":["movie","series","anime","other"],"background":"https://torrentio.strem.fun/images/background_v1.jpg","logo":"https://torrentio.strem.fun/images/logo_v1.png","behaviorHints":{"configurable":true,"configurationRequired":false}}"#;
+
+pub fn first_addons() -> Vec<Descriptor> {
+    let mut base = Profile::default().addons;
+    let cinemeta = base.iter().find(|a| a.manifest.id == "com.linvo.cinemeta").cloned();
+    let subs = base.iter().find(|a| a.manifest.id == "org.stremio.opensubtitlesv3").cloned();
+    let torrentio = serde_json::from_str::<stremio_core::types::addon::Manifest>(TORRENTIO_MANIFEST)
+        .ok()
+        .and_then(|manifest| {
+            Some(Descriptor {
+                manifest,
+                transport_url: url::Url::parse("https://torrentio.strem.fun/manifest.json").ok()?,
+                flags: Default::default(),
+            })
+        });
+    base.clear();
+    if let Some(a) = cinemeta { base.push(a); }
+    if let Some(a) = torrentio { base.push(a); }
+    if let Some(a) = subs { base.push(a); }
+    base
+}
+
 pub fn first_settings() -> Settings {
     Settings {
         interface_language: "ar-AE".into(), subtitles_language: Some("ara".into()), subtitles_bold: true, secondary_subtitles_language: Some("eng".into()), audio_language: None, send_crash_reports: false,
@@ -82,6 +104,8 @@ pub fn start() -> (CoreHandle, mpsc::Receiver<CoreMsg>) {
     let profile = load::<Profile>(PROFILE_STORAGE_KEY).unwrap_or_else(|| {
         let mut p = Profile::default();
         p.settings = first_settings();
+        p.addons = first_addons();
+        env::store(PROFILE_STORAGE_KEY, serde_json::to_vec(&p).ok());
         p
     });
     let uid = profile.uid();
@@ -127,4 +151,15 @@ pub fn start() -> (CoreHandle, mpsc::Receiver<CoreMsg>) {
         }
     });
     (CoreHandle(runtime), out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn default_three_addons() {
+        let list = first_addons();
+        let ids: Vec<&str> = list.iter().map(|d| d.manifest.id.as_str()).collect();
+        assert_eq!(ids, vec!["com.linvo.cinemeta", "com.stremio.torrentio.addon", "org.stremio.opensubtitlesv3"]);
+    }
 }

@@ -1,8 +1,9 @@
 //! stremio:// links, as the add-on sites use them for "Install": Windows hands them to this app while the setting is on.
 //! What had them before is written beside our entry and gets them back.
-use windows::{Win32::System::Registry::*, core::*};
+use windows::{Win32::{System::Registry::*, UI::Shell::*}, core::*};
 
 const ROOT: &str = "Software\\Classes\\stremio";
+const STREMIO5: &str = "Software\\Classes\\Stremio5.Url";
 const OPEN: &str = "\\shell\\open\\command";
 const BEFORE: &str = "RustemioBefore";
 
@@ -18,15 +19,21 @@ fn set(key: &str, name: &str, v: &str) {
     if e.is_err() { eprintln!("links: {key} {e:?}"); }
 }
 fn ours(cmd: &str) -> bool { cmd.to_lowercase().contains("rustemio.exe") }
+fn notify_shell() {
+    unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None); }
+}
 fn claim(root: &str, exe: &str) {
     let open = &format!("{root}{OPEN}");
+    let icon = &format!("{root}\\DefaultIcon");
     let mine = format!("\"{exe}\" \"%1\"");
     let now = get(open, "");
     if now.as_ref() == Some(&mine) { return }
     if let Some(b) = now.filter(|c| !ours(c) && !c.is_empty()) { set(open, BEFORE, &b); }
-    set(root, "", "URL:stremio");
+    set(root, "", "URL:Rustemio Protocol");
     set(root, "URL Protocol", "");
+    set(icon, "", &format!("\"{exe}\",0"));
     set(open, "", &mine);
+    notify_shell();
 }
 fn release(root: &str) {
     let open = &format!("{root}{OPEN}");
@@ -37,19 +44,29 @@ fn release(root: &str) {
             None => { let _ = RegDeleteTreeW(HKEY_CURRENT_USER, &HSTRING::from(root)); }
         }
     }
+    notify_shell();
 }
 /// Test runs and copies with a data folder of their own leave the system alone.
 pub fn apply(on: bool) {
     if std::env::var_os("RUSTEMIO_TEST").is_some() || std::env::var_os("RUSTEMIO_DATA").is_some() { return }
-    if !on { return release(ROOT) }
-    if let Ok(exe) = std::env::current_exe() { claim(ROOT, &exe.display().to_string()) }
+    if !on {
+        release(ROOT);
+        release(STREMIO5);
+        return;
+    }
+    if let Ok(exe) = std::env::current_exe() {
+        let s = exe.display().to_string();
+        claim(ROOT, &s);
+        // Stremio 5 registers a ProgID (`Stremio5.Url`) that Windows 11 UserChoiceLatest can point to.
+        if get(&format!("{STREMIO5}{OPEN}"), "").is_some() { claim(STREMIO5, &s); }
+    }
 }
 /// What a link points at.
 #[derive(Debug, PartialEq)]
 pub enum Link { Addon(String), Title { ty: String, id: String, video: Option<String> }, Nothing }
 pub fn read(s: &str) -> Link {
     let s = s.trim().trim_matches('"');
-    let Some(rest) = s.strip_prefix("stremio://").filter(|_| s.len() < 4000) else { return Link::Nothing };
+    let rest = if s.len() < 4000 && s.get(..10).is_some_and(|p| p.eq_ignore_ascii_case("stremio://")) { &s[10..] } else { return Link::Nothing };
     if rest.split(['?', '#']).next().unwrap_or("").ends_with("manifest.json") { return Link::Addon(s.into()) }
     let clean = |p: &str| url::form_urlencoded::parse(format!("x={}", p.replace('+', "%2B")).as_bytes()).next().map(|x| x.1.into_owned()).unwrap_or_default();
     let p: Vec<String> = rest.split(['?', '#']).next().unwrap_or("").split('/').filter(|p| !p.is_empty()).map(clean).collect();

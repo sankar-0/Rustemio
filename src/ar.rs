@@ -30,10 +30,13 @@ pub static TMDB_KEY: LazyLock<Mutex<String>> = LazyLock::new(Default::default);
 
 fn s(v: &Value, k: &str) -> String { v[k].as_str().unwrap_or_default().trim().to_string() }
 
+/// Where TMDB has no Arabic it answers in the language of the work; the name people know is better than one nobody can read.
+fn readable(name: String) -> String { if name.chars().any(|c| matches!(c, '\u{3040}'..='\u{30ff}' | '\u{3400}'..='\u{9fff}' | '\u{ac00}'..='\u{d7af}')) { String::new() } else { name } }
+
 pub fn parse(m: &Value) -> Ar {
     let links = |c: &str| m["links"].as_array().into_iter().flatten().filter(|l| l["category"] == c).filter_map(|l| l["name"].as_str().map(String::from)).collect::<Vec<_>>();
     Ar {
-        name: s(m, "name"), desc: s(m, "description"),
+        name: readable(s(m, "name")), desc: s(m, "description"),
         poster: s(m, "poster").replace("/w500/", "/w342/"), bg: s(m, "background").replace("/original/", "/w1280/"),
         genres: m["genres"].as_array().or(m["genre"].as_array()).into_iter().flatten().filter_map(|g| g.as_str().map(String::from)).collect(),
         cast: links("Cast"), year: s(m, "releaseInfo"), runtime: s(m, "runtime"), imdb: s(m, "imdb_id"), rating: s(m, "imdbRating"), logo: m["logo"].as_str().map(|u| u.replace("/original/", "/w500/")),
@@ -49,7 +52,7 @@ async fn fetch(ty: &str, id: &str) -> Option<(Ar, HashMap<String, Ep>)> {
             if m.is_object() {
                 let img = |k: &str, size: &str| m[k].as_str().map(|p| format!("https://image.tmdb.org/t/p/{size}{p}")).unwrap_or_default();
                 let name = if ty == "movie" { s(m, "title") } else { s(m, "name") };
-                let base = Ar { name, desc: s(m, "overview"), poster: img("poster_path", "w342"), bg: img("backdrop_path", "w1280"), imdb: id.into(), ..Default::default() };
+                let base = Ar { name: readable(name), desc: s(m, "overview"), poster: img("poster_path", "w342"), bg: img("backdrop_path", "w1280"), imdb: id.into(), ..Default::default() };
                 if ty == "movie" { return Some((base, HashMap::new())); }
             }
         }
@@ -102,7 +105,7 @@ pub fn get(ty: &str, id: &str) -> Option<Option<Arc<Ar>>> {
     let (ty, id) = (ty.to_string(), id.to_string());
     RT.spawn(async move {
         let file = DATA.join("ar").join(format!("{}.json", id.replace(':', "_")));
-        let cached = fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Ar>(&b).ok());
+        let cached = fs::read(&file).ok().and_then(|b| serde_json::from_slice::<Ar>(&b).ok()).map(|a| Ar { name: readable(a.name), ..a });
         let stale = age(&file).is_none_or(|a| a > Duration::from_secs(14 * 86400));
         if let Some(a) = &cached {
             MAP.lock().unwrap().insert(id.clone(), St::Ready(Arc::new(a.clone())));
@@ -131,7 +134,7 @@ pub fn episodes(id: &str) -> Arc<HashMap<String, Ep>> {
     if let Some((k, e)) = &*slot && k == id { return e.clone(); }
     match fs::read(DATA.join("ar").join(format!("{}.eps", id.replace(':', "_")))).ok().and_then(|b| serde_json::from_slice(&b).ok()) {
         Some(e) => { let e: Arc<HashMap<String, Ep>> = Arc::new(e); *slot = Some((id.into(), e.clone())); e }
-        None => Default::default(),
+        None => { let e = Arc::new(HashMap::new()); *slot = Some((id.into(), e.clone())); e },
     }
 }
 

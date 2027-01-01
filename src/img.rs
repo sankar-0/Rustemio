@@ -18,8 +18,12 @@ pub struct Images {
 }
 
 fn decode(bytes: &[u8], want: u32) -> windows::core::Result<Pixels> {
+    struct Com(bool);
+    impl Drop for Com {
+        fn drop(&mut self) { if self.0 { unsafe { CoUninitialize(); } } }
+    }
     unsafe {
-        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let _com = Com(CoInitializeEx(None, COINIT_MULTITHREADED).is_ok());
         let f: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER)?;
         let s = f.CreateStream()?;
         s.InitializeFromMemory(bytes)?;
@@ -45,6 +49,25 @@ fn decode(bytes: &[u8], want: u32) -> windows::core::Result<Pixels> {
         for p in data.chunks_exact(4).step_by(11) { let (hi, lo) = (p[0].max(p[1]).max(p[2]) as f32, p[0].min(p[1]).min(p[2]) as f32); let k = (hi - lo) * (hi - lo) + 30.; for i in 0..3 { c[i] += p[i] as f32 * k; } c[3] += k; }
         let tint = (0..3).fold(0, |a, i| a | ((c[i] / c[3]).min(255.) as u32) << (8 * i));
         Ok(Pixels { w, h, data, tint, light: if solid > n * 0.97 { -1. } else { sum / solid.max(1.) } })
+    }
+}
+
+pub fn valid_avatar(bytes: &[u8]) -> bool { !bytes.is_empty() && decode(bytes, 256).is_ok() }
+
+/// A width to ask for when the picture is wanted out of focus.
+pub const SOFT: u32 = 97;
+/// Runs the picture together, so that it can be drawn as large as the window without any detail.
+fn soften(p: &mut Pixels) {
+    let (w, h, n) = (p.w as usize, p.h as usize, 3isize);
+    for _ in 0..3 {
+        for (len, lines, step, next) in [(w, h, 4, w * 4), (h, w, w * 4, 4)] {
+            let mut line = vec![0u32; len];
+            for l in 0..lines { for c in 0..4 {
+                let at = |i: usize| l * next + i * step + c;
+                for (i, v) in line.iter_mut().enumerate() { *v = (-n..=n).map(|d| p.data[at((i as isize + d).clamp(0, len as isize - 1) as usize)] as u32).sum(); }
+                for (i, v) in line.iter().enumerate() { p.data[at(i)] = ((v + n as u32) / (2 * n as u32 + 1)) as u8; }
+            } }
+        }
     }
 }
 
@@ -105,13 +128,17 @@ impl Images {
         let (tx, net, cpu) = (self.tx.clone(), if first { self.near.clone() } else { self.net.clone() }, self.cpu.clone());
         RT.spawn(async move {
             let path = DATA.join("img").join(hash(&key.0));
-            let bytes = match fs::read(&path) {
-                Ok(b) => Some(b),
-                Err(_) => {
-                    let _p = net.acquire().await;
-                    match HTTP.get(&key.0).send().await {
-                        Ok(r) if r.status().is_success() => r.bytes().await.ok().map(|b| { let _ = fs::write(&path, &b); b.to_vec() }),
-                        _ => None,
+            let bytes = if let Some((local, _)) = key.0.strip_prefix("file://").and_then(|key| key.rsplit_once('#')) {
+                fs::read(local).ok()
+            } else {
+                match fs::read(&path) {
+                    Ok(b) => Some(b),
+                    Err(_) => {
+                        let _p = net.acquire().await;
+                        match HTTP.get(&key.0).send().await {
+                            Ok(r) if r.status().is_success() => r.bytes().await.ok().map(|b| { let _ = fs::write(&path, &b); b.to_vec() }),
+                            _ => None,
+                        }
                     }
                 }
             };
@@ -119,7 +146,7 @@ impl Images {
                 Some(b) => {
                     let _p = cpu.acquire().await;
                     // Not a picture after all: do not keep it for next time.
-                    tokio::task::spawn_blocking(move || { let p = decode(&b, px).ok(); if p.is_none() { let _ = fs::remove_file(&path); } p }).await.ok().flatten()
+                    tokio::task::spawn_blocking(move || { let mut p = decode(&b, px).ok(); if px == SOFT && let Some(p) = &mut p { soften(p); } if p.is_none() { let _ = fs::remove_file(&path); } p }).await.ok().flatten()
                 }
                 None => None,
             };
@@ -128,6 +155,7 @@ impl Images {
         });
         None
     }
+    pub fn has(&self, url: &str, px: u32) -> bool { matches!(self.map.get(&(url.to_string(), px)), Some((St::Ready(..), _))) }
     pub fn failed(&self, url: &str, px: u32) -> bool {
         matches!(self.map.get(&(url.to_string(), px)), Some((St::Failed(_), _)))
     }

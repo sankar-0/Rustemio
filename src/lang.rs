@@ -16,6 +16,16 @@ pub fn comma() -> &'static str { pick("، ", ", ") }
 
 static MAP: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| WORDS.iter().copied().collect());
 const WORDS: &[(&str, &str)] = &[
+    ("إضافة صديق", "Add friend"),
+    ("الأصدقاء والدعوات", "Friends and invites"),
+    ("إعدادات الحساب", "Account settings"),
+    ("صورة الحساب", "Profile picture"), ("رفع صورة", "Upload image"), ("جاري فتح الصورة…", "Opening image…"),
+    ("اسم عمل أو شخصية", "Title or character"), ("ما لقينا صور بهذا البحث", "No images found"), ("جاري البحث…", "Searching…"),
+    ("ما قدرنا نفتح الصورة أو نحفظها", "Could not open or save the image"),
+    ("حسب الجودة المفضلة", "Use preferred quality"), ("جودة الأفلام", "Movie quality"),
+    ("جودة المسلسلات", "Series quality"), ("جودة الأنمي", "Anime quality"),
+    ("أعلى جودة للاختيار التلقائي للأنمي. تقدر تختار جودة أعلى يدويًا من المصادر", "Maximum quality for automatic anime playback. Higher qualities can still be picked manually."),
+    ("المصادر المتاحة أعلى من جودة الأنمي المحددة. اختر مصدرًا يدويًا أو غيّر الجودة", "Available sources exceed your anime quality setting. Pick a source manually or change the setting."),
     // watching together
     ("نتابع سوا", "Watch party"), ("الفلم ينفتح عندكم كلكم، وعلى نفس الثانية", "It opens for everyone and stays on the same second"), ("اسمك اللي يطلع لأخوياك", "The name your friends see"), ("سوّ غرفة جديدة", "Start a party"), ("أو ادخل غرفة خويك", "Or join a friend's party"), ("كود الغرفة", "Party code"), ("ادخل", "Join"),
     ("الدردشة والأسماء واللي تتابعونه كله مشفّر بالكود", "Names, chat and what you watch are encrypted with the code"), ("ما قدرنا نفتح الغرفة", "The party could not be started"), ("التحكم عند صاحب الغرفة", "Only the host controls playback"), ("صاحب الغرفة هو اللي يختار، وأنت تتابع هذا لحالك", "The host picks what to watch. You are watching this on your own"),
@@ -88,6 +98,33 @@ const WORDS: &[(&str, &str)] = &[
     ("الأسرع", "Fastest"), ("حلقات خاصة", "Specials"), ("هذا العنوان غير متوفر حاليًا", "This title is not available right now"),
     // add-ons
     ("المثبتة", "Installed"), ("إضافات المجتمع", "Community"), ("الصق رابط إضافة", "Paste an add-on link"), ("أضف", "Add"), ("أساسية", "Built in"), ("حذف", "Remove"), ("تثبيت", "Install"),
+    ("تصفح", "Browse"), ("مثبتة", "Installed"), ("ابحث عن الإضافات", "Search add-ons"), ("الصق رابط manifest أو stremio://", "Paste a manifest or stremio:// link"),
+    ("الأعلى تقييماً", "Top rated"), ("الأكثر صعوداً", "Rising"), ("أضيف حديثاً", "Recently added"),
+    ("إعداد", "Configure"), ("صفحة الإضافة", "Add-on page"), ("تعذّر تحميل دليل الإضافات", "Could not load the add-on catalog"),
+    ("نشاط ديسكورد", "Discord Rich Presence"), ("يعرض في حسابك بديسكورد الفلم أو الحلقة اللي تتابعها الآن", "Shows what you are watching on your Discord profile"),
+    ("المفضلة", "Favorites"), ("أضفناه للمفضلة", "Added to favorites"), ("حذفناه من المفضلة", "Removed from favorites"),
+    ("المفضلة فاضية", "No favorites yet"), ("اضغط على القلب داخل أي فيلم أو مسلسل لإضافته هنا", "Click the heart on any movie or series to add it here"),
+    ("الحلقات", "Episodes"), ("تمت المشاهدة", "Watched"), ("شبكة", "Grid"), ("قائمة", "List"),
+    ("الافتراضي", "Default"), ("الخط العربي للواجهة", "Arabic UI font"), ("الخط الإنجليزي للواجهة", "English UI font"),
+    ("اختر خطًا", "Choose font"), ("افتراضي", "Reset"), ("تم تغيير خط الواجهة", "UI font updated"), ("رجع الخط الافتراضي", "Default font restored"),
+    ("تخصيص الواجهة بـ CSS", "Custom CSS styling"), ("عدّل الألوان والحواف من ملف custom.css وتُطبّق التغييرات تلقائيًا", "Edit colors and corners in custom.css; changes apply automatically"),
+    ("ملف CSS المخصص", "Custom CSS file"), ("تعديل CSS", "Edit CSS"), ("تحديث", "Reload"), ("تم تطبيق تنسيق CSS", "Custom CSS applied"), ("تم مسح CSS المخصص", "Custom CSS cleared"),
+    ("مفتاح TMDB", "TMDB API key"), ("اختياري: يسرّع بيانات الأفلام العربية ومسيرة الممثلين مباشرة من TMDB", "Optional: speeds up Arabic movie data and actor filmographies directly via TMDB"), ("الصق مفتاح TMDB هنا", "Paste TMDB key here"),
+    ("مفتاح MDBList", "MDBList API key"), ("يعرض تقييمات IMDb وRotten Tomatoes وMetacritic وLetterboxd داخل صفحة العمل", "Shows IMDb, Rotten Tomatoes, Metacritic and Letterboxd ratings on title pages"), ("الصق مفتاح MDBList هنا", "Paste MDBList key here"),
+    ("غير متصل (مخفي)", "Offline (hidden)"), ("متصل الآن", "Online"), ("اسمك الظاهر للأصدقاء", "Display name for friends"), ("صورة من الجهاز", "Upload image"),
+    ("تم تحديث صورة الحساب", "Profile picture updated"), ("ما قدرنا نحفظ الصورة", "Could not save image"),
+    ("الظهور دون اتصال", "Appear offline"), ("تظهر للأصدقاء غير متصل ولا يظهر لهم ما تشاهده", "Show as offline to friends and hide what you are watching"),
+    ("الأصدقاء", "Friends"), ("نسخ الكود", "Copy code"), ("تم نسخ كودك", "Your code was copied"),
+    ("كود الصديق (RST-...)", "Friend code (RST-...)"), ("إرسال طلب", "Send request"), ("تم إرسال طلب الصداقة", "Friend request sent"), ("هذا كودك أنت", "That is your own code"),
+    ("طلبات الصداقة", "Friend requests"), ("قبول", "Accept"), ("رفض", "Decline"), ("بانتظار القبول", "Pending approval"),
+    ("وجوه", "Faces"), ("كرتون", "Cartoons"), ("ألعاب", "Games"), ("الأشهر", "Most popular"), ("ديزني", "Disney"), ("بيكسار", "Pixar"), ("إيموجي", "Emoji"), ("حيوانات", "Animals"), ("مشاعر", "Moods"), ("شخصيات مشهورة", "Famous characters"), ("شخصيات الألعاب", "Game characters"), ("ألعاب منوعة", "More games"), ("كلاسيكية", "Classics"), ("ألعاب PS2", "PS2 games"), ("ألعاب PS1", "PS1 games"), ("مسلسلات منوعة", "More series"),
+    ("دعوة", "Invite"), ("دعوة الأصدقاء", "Invite friends"), ("تم إرسال الدعوة", "Invite sent"), ("ما عندك أصدقاء مضافين للحين", "No friends added yet"), ("يدعوك لغرفة نتابع سوا", "Invites you to a watch party"),
+    ("ما زال جاري تجهيز رابط الإنترنت…", "Still preparing internet link…"), ("تعذّر تجهيز رابط الإنترنت", "Could not prepare internet link"), ("تعذّر تشغيل النفق", "Could not start tunnel"), ("رابط الويب جاهز", "Web link ready"),
+    ("تمت إضافة الصديق", "Friend added"), ("تم حذف الصديق", "Friend removed"), ("كود الصديق غير صالح", "Invalid friend code"), ("هذا الصديق مضاف من قبل", "Friend already added"),
+    ("انضم للغرفة", "Join party"), ("حساب ستريميو", "Stremio account"),
+    ("انضم لغرفة نتابع سوا", "Join a watch party"), ("أدخل كود الغرفة اللي أرسله لك خويك", "Enter the code your friend shared"),
+    ("رابط للمتصفح (Web)", "Browser link (Web)"), ("نسخ رابط الويب", "Copy web link"), ("جاري تجهيز الرابط…", "Preparing link…"),
+    ("جاري تجهيز رابط الويب…", "Preparing web link…"), ("تم نسخ رابط الويب لأخوياك", "Web link copied for your friends"), ("تعذّر تشغيل خادم الويب", "Could not start web server"),
     ("مثبتة من قبل", "Already installed"), ("تحتاج إعدادًا", "Needs setup"), ("ما قدرنا نقرأ هذه الإضافة. تأكد من الرابط", "Could not read this add-on. Check the link"),
     ("رابط مغناطيسي", "Magnet link"), ("الرابط المغناطيسي غير صالح", "This magnet link is not valid"), ("رابط مباشر", "Direct link"), ("رابط الإضافة غير صالح", "This add-on link is not valid"),
     ("تم تثبيت الإضافة", "Add-on installed"), ("تم حذف الإضافة", "Add-on removed"), ("تم تسجيل الدخول", "Logged in"), ("تم تسجيل الخروج", "Logged out"),
@@ -133,7 +170,7 @@ const WORDS: &[(&str, &str)] = &[
     ("مدة التقديم بالأسهم", "Arrow keys jump"), ("مدة التقديم مع Shift", "Arrow keys with Shift jump"),
     ("تشغيل الترجمة تلقائيًا", "Turn subtitles on by itself"), ("لغة الترجمة", "Subtitle language"), ("اللغة الاحتياطية", "Second language"), ("إذا ما توفرت لغتك", "When yours is not available"),
     ("إخفاء وصف الأصوات", "Hide sound descriptions"), ("يشيل مثل [موسيقى] و(يضحك) من الترجمة", "Removes notes like [music] and (laughs)"), ("تنسيق الترجمة الأصلي", "Original subtitle styling"), ("يحافظ على ألوان وخطوط ترجمات ASS", "Keeps the colors and fonts of ASS subtitles"),
-    ("اللغة المفضلة", "Preferred language"), ("يدخلك على مصدر فيه هذي اللغة ويشغل الصوت عليها. الأصلية: لغة العمل نفسه", "Picks a source with this language and plays its sound. Original: the one the title was made in"), ("المصدر حسب اللغة", "Pick sources by language"), ("المصادر اللي فيها لغتك المفضلة قبل غيرها، وبنفس الجودة اللي اخترتها", "Sources with your language go first, in the quality you chose"), ("تجنّب الملفات المضغوطة زيادة", "Avoid squeezed files"), ("بعضها مكتوب عليه 1080p وحجمه صغير، فتطلع فيه مربعات. نختار غيرها إذا توفر", "Some say 1080p but are so small that blocks show. Others are picked when there are any"), ("تنعيم تدرج الألوان", "Smooth colour steps"), ("يخفي الخطوط والمربعات الخفيفة في السماء والمشاهد الغامقة", "Hides faint bands and blocks in skies and dark scenes"), ("التعارف المسبق", "Connect ahead"), ("يتصل بمصادر البوسترات القريبة من الماوس قبل ما تضغط، وما ينزّل شي منها. دخول أسرع واتصالات أكثر", "Connects to the sources of the posters near the pointer before you click, without downloading any of them. Opens sooner, uses more connections"), ("صفوف الأنمي", "Anime rows"), ("صف أنمي وصف أفلام أنمي في الرئيسية", "Anime series and anime films on the home page"), ("أفلام أنمي", "Anime films"), ("الأصلية", "Original"), ("أقصى مستوى للصوت", "Loudest volume"), ("توحيد مستوى الصوت", "Even out loudness"), ("يرفع الكلام الهادي ويخفض الأصوات العالية، مناسب لليل", "Raises quiet speech and lowers loud scenes, good at night"),
+    ("اللغة المفضلة", "Preferred language"), ("يدخلك على مصدر فيه هذي اللغة ويشغل الصوت عليها. الأصلية: لغة العمل نفسه", "Picks a source with this language and plays its sound. Original: the one the title was made in"), ("المصدر حسب اللغة", "Pick sources by language"), ("المصادر اللي فيها لغتك المفضلة قبل غيرها، وبنفس الجودة اللي اخترتها", "Sources with your language go first, in the quality you chose"), ("تجنّب الملفات المضغوطة زيادة", "Avoid squeezed files"), ("بعضها مكتوب عليه 1080p وحجمه صغير، فتطلع فيه مربعات. نختار غيرها إذا توفر", "Some say 1080p but are so small that blocks show. Others are picked when there are any"), ("تنعيم تدرج الألوان", "Smooth colour steps"), ("يخفي الخطوط والمربعات الخفيفة في السماء والمشاهد الغامقة", "Hides faint bands and blocks in skies and dark scenes"), ("موجة الانتقال", "Page wave"), ("موجة لون تمر على الشاشة لما تضغط شاهد أو تغيّر الثيم أو اللغة", "A wave of colour crosses the screen when you press Watch or change the theme or language"), ("لمسات الضوء", "Touches of light"), ("حواف تضيء صوب الماوس، ولمعة على الأزرار والصور اللي تتحمل", "Edges glow towards the pointer, and light runs over buttons and pictures that are loading"), ("التعارف المسبق", "Connect ahead"), ("يتصل بمصادر البوسترات القريبة من الماوس قبل ما تضغط، وما ينزّل شي منها. دخول أسرع واتصالات أكثر", "Connects to the sources of the posters near the pointer before you click, without downloading any of them. Opens sooner, uses more connections"), ("صفوف الأنمي", "Anime rows"), ("صف أنمي وصف أفلام أنمي في الرئيسية", "Anime series and anime films on the home page"), ("أفلام أنمي", "Anime films"), ("الأصلية", "Original"), ("أقصى مستوى للصوت", "Loudest volume"), ("توحيد مستوى الصوت", "Even out loudness"), ("يرفع الكلام الهادي ويخفض الأصوات العالية، مناسب لليل", "Raises quiet speech and lowers loud scenes, good at night"),
     ("صوت محيطي", "Surround sound"), ("للسماعات 5.1 و7.1", "For 5.1 and 7.1 speakers"), ("تمرير الصوت الخام", "Audio passthrough"), ("لأجهزة الاستقبال اللي تدعم Dolby وDTS", "For receivers that support Dolby and DTS"),
     ("تصاميم جاهزة", "Ready layouts"), ("كلاسيكي", "Classic"), ("سينما", "Cinema"), ("عائم", "Floating"), ("بسيط", "Minimal"), ("مجلة", "Magazine"), ("لوحة", "Board"), ("مسرح", "Theater"), ("العشرة الأوائل", "Top ten"), ("معرض", "Gallery"),
     ("كلام العرض الكبير", "Featured text"), ("على الجنب", "On the side"), ("في النص", "Centered"), ("المسافة بين البطاقات", "Card spacing"), ("متقاربة", "Tight"), ("متوسطة", "Normal"), ("واسعة", "Airy"),
@@ -176,7 +213,7 @@ mod tests {
     fn all_texts_have_english() {
         let ar = |s: &str| s.chars().any(|c| ('\u{600}'..='\u{6ff}').contains(&c));
         let mut missing = vec![];
-        for (file, src) in [("ai", include_str!("ai.rs")), ("app", include_str!("app.rs")), ("design", include_str!("design.rs")), ("fit", include_str!("fit.rs")), ("studio", include_str!("studio.rs")), ("glass", include_str!("glass.rs")), ("gfx", include_str!("gfx.rs")), ("mpv", include_str!("mpv.rs")), ("pages", include_str!("pages.rs")), ("party", include_str!("party.rs")), ("player", include_str!("player.rs")), ("server", include_str!("server.rs")), ("subs", include_str!("subs.rs")), ("views", include_str!("views.rs"))] {
+        for (file, src) in [("addons", include_str!("addons.rs")), ("avatars", include_str!("avatars.rs")), ("friends", include_str!("friends.rs")), ("ai", include_str!("ai.rs")), ("app", include_str!("app.rs")), ("design", include_str!("design.rs")), ("fit", include_str!("fit.rs")), ("studio", include_str!("studio.rs")), ("glass", include_str!("glass.rs")), ("gfx", include_str!("gfx.rs")), ("mpv", include_str!("mpv.rs")), ("pages", include_str!("pages.rs")), ("party", include_str!("party.rs")), ("player", include_str!("player.rs")), ("server", include_str!("server.rs")), ("subs", include_str!("subs.rs")), ("views", include_str!("views.rs"))] {
             for line in src.split("#[cfg(test)]").next().unwrap().lines() {
                 // Both languages side by side already, or Arabic on purpose.
                 if line.contains("pick(") || line.contains("// ar") { continue }
