@@ -6,8 +6,10 @@ struct PartyMedia: Codable, Equatable { var ty = "", id = "", video = "", title 
 /// A direct link is never passed on, as it may belong to somebody's account: only the film's number and the file's name are.
 struct PartyShare: Codable, Equatable {
     var hash = "", file: Int?, name = "", res = 0
-    init(_ s: Source) { hash = Self.hash(in: s); name = s.file; res = s.res }
+    init(_ s: Source) { hash = Self.hash(in: s); name = s.file; if s.torrent { file = s.url.range(of: "file=[0-9]+", options: .regularExpression).flatMap { Int(s.url[$0].dropFirst(5)) } }; res = s.res }
     static func hash(in s: Source) -> String { s.url.range(of: "(?<![0-9a-fA-F])[0-9a-fA-F]{40}(?![0-9a-fA-F])", options: .regularExpression).map { s.url[$0].lowercased() } ?? "" }
+    /// The same torrent, where no add-on of ours has it.
+    var made: Source? { var j: [String: Any] = ["infoHash": hash, "name": res > 0 ? "\(res)p" : "", "behaviorHints": ["filename": name]]; if let file { j["fileIdx"] = file }; return Source(J(j), addon: L("الغرفة", "The room")) }
     func fits(_ s: Source) -> Bool { hash.isEmpty ? !name.isEmpty && s.file == name : Self.hash(in: s) == hash.lowercased() && (name.isEmpty || s.file.isEmpty || s.file == name) }
 }
 struct PartyState: Codable {

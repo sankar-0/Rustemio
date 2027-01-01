@@ -109,15 +109,26 @@ struct Source: Identifiable {
     let file: String
     let hash: String
     let size: Double
+    let seeds: Int
+    var torrent: Bool { url.hasPrefix("torrent:") }
 
     init?(_ s: J, addon: String) {
-        // Only what plays as it is: this version has no torrent engine.
-        guard s["url"].s.hasPrefix("http") else { return nil }
-        url = s["url"].s; self.addon = addon
+        let info = s["infoHash"].s.lowercased()
+        if s["url"].s.hasPrefix("http") { url = s["url"].s } else {
+            guard Prefs.torrentsOn, info.count == 40, info.allSatisfy(\.isHexDigit) else { return nil }
+            let tr = s["sources"].a.map(\.s).filter { $0.hasPrefix("tracker:") }.prefix(20).map { "&tr=" + Net.enc(String($0.dropFirst(8))) }.joined()
+            url = "torrent:\(info)?file=" + (s["fileIdx"].exists ? "\(s["fileIdx"].i)" : "") + tr
+        }
+        self.addon = addon
         let hints = s["behaviorHints"]
-        file = hints["filename"].s; hash = hints["videoHash"].s; size = hints["videoSize"].d
+        file = hints["filename"].s; hash = hints["videoHash"].s
         headers = hints["proxyHeaders"]["request"].dict.compactMapValues { $0 as? String }
         title = [s["name"].s, s["title"].s.isEmpty ? s["description"].s : s["title"].s].filter { !$0.isEmpty }.joined(separator: "\n")
+        func number(_ p: String) -> String? { title.range(of: p, options: .regularExpression).map { String(title[$0]) } }
+        seeds = number("👤\\s*\\d+").flatMap { Int($0.filter(\.isNumber)) } ?? -1
+        let said = number("💾\\s*[\\d.]+\\s*[GMT]B") ?? ""
+        let told = (Double(said.filter { $0.isNumber || $0 == "." }) ?? 0) * (said.contains("TB") ? 1e12 : said.contains("GB") ? 1e9 : 1e6)
+        size = hints["videoSize"].d > 0 ? hints["videoSize"].d : told
         let low = (title + " " + file).lowercased()
         func has(_ w: String...) -> Bool { w.contains { low.contains($0) } }
         res = has("2160", "4k", "uhd") ? 2160 : has("1440") ? 1440 : has("1080") ? 1080 : has("720") ? 720 : has("480", "576", "360") ? 480 : 0
@@ -127,6 +138,12 @@ struct Source: Identifiable {
         // Made with a camera in a cinema.
         if has("cam", "telesync", "hdts") && !has("camera", "cameron", "campaign") { v -= 80 }
         if has("download]", "uncached") { v -= 90 }
+        if s["url"].s.isEmpty {
+            // What many people have comes quickly, and a smaller file sooner than a large one.
+            v += seeds < 0 ? -15 : seeds == 0 ? -70 : seeds < 5 ? -30 : seeds < 20 ? -10 : min(8, seeds / 40)
+            let gb = size / 1e9
+            v -= gb > 20 ? 40 : gb > 8 ? 18 : gb > 4 ? 6 : 0
+        }
         score = v
     }
 }

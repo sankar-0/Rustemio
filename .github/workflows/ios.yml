@@ -5,12 +5,29 @@ on:
 permissions: { contents: read }
 concurrency: { group: ios, cancel-in-progress: true }
 jobs:
+  engine:
+    runs-on: macos-26
+    timeout-minutes: 40
+    defaults: { run: { working-directory: ios } }
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/cache@v4
+        with: { path: "~/.cargo/registry\nios/engine/target", key: "engine-${{ hashFiles('ios/engine/**', 'ios/engine.sh') }}", restore-keys: engine- }
+      - run: bash engine.sh && ls -la engine/target/*/release/libengine.a
+      - uses: actions/upload-artifact@v4
+        with: { name: engine, path: "ios/engine/target/*/release/libengine.a", if-no-files-found: error }
+      - run: cd engine && cargo test --release --lib
+      - name: Try a free film
+        run: bash engine/try.sh
   ipa:
+    needs: engine
     runs-on: macos-26
     timeout-minutes: 45
     defaults: { run: { working-directory: ios } }
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with: { name: engine, path: ios/engine/target }
       - run: which xcodegen || brew install xcodegen
       # What mpv checks https with.
       - run: node ../tools/ios-avatars.js && cp /etc/ssl/cert.pem Resources/cacert.pem && grep -c BEGIN Resources/cacert.pem && xcodegen
@@ -26,12 +43,15 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: ipa, path: ios/Rustemio.ipa, if-no-files-found: error }
   look:
-    strategy: { fail-fast: false, matrix: { part: [pages, player, party, long] } }
+    needs: engine
+    strategy: { fail-fast: false, matrix: { part: [pages, player, party, torrent] } }
     runs-on: macos-26
     timeout-minutes: 60
     defaults: { run: { working-directory: ios } }
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with: { name: engine, path: ios/engine/target }
       - run: which xcodegen || brew install xcodegen
       - run: node ../tools/ios-avatars.js && cp /etc/ssl/cert.pem Resources/cacert.pem && xcodegen
       - name: Build

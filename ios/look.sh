@@ -1,5 +1,5 @@
 #!/bin/bash
-# Opens the screens in a simulator and takes their pictures: bash look.sh pages|player|party|long
+# Opens the screens in a simulator and takes their pictures: bash look.sh pages|player|party|long|torrent
 mkdir -p shots
 ID=io.github.sankar0.rustemio
 U=$(xcrun simctl list devices available | grep "iPhone 17 Pro (" | head -1 | grep -oE "[0-9A-F-]{36}")
@@ -33,6 +33,17 @@ elif [ "$1" = party ]; then
   shot party 20 -lang ar -tab 3 -screen party -room "$CODE"
   shot watch 120 -lang ar -room "$CODE" -film $B -at 60
   xcrun simctl terminate "$U" $ID
+elif [ "$1" = torrent ]; then
+  # Free films: Sintel and Big Buck Bunny, of the Blender Foundation.
+  mkdir -p addon/stream/movie
+  echo '{"id":"test.torrent","version":"1.0.0","name":"Torrent","resources":["stream"],"types":["movie"],"idPrefixes":["tt"],"catalogs":[]}' > addon/manifest.json
+  echo '{"streams":[{"name":"Torrent 1080p","title":"Sintel\n👤 50 💾 129 MB","infoHash":"08ada5a7a6183aae1e09d831df6748d566095a10","sources":["tracker:udp://tracker.opentrackr.org:1337/announce"]},{"name":"Torrent 720p","title":"Big Buck Bunny\n👤 40 💾 276 MB","infoHash":"dd8255ecdc7ca55fb0bbf81323d87062db1f6d1c"}]}' > addon/stream/movie/tt0063350.json
+  python3 -m http.server 8099 -d addon > /dev/null 2>&1 & SERVER=$!
+  shot warm 30 -lang ar
+  shot torrent-start 8 -lang ar -addon http://localhost:8099/manifest.json -play movie/tt0063350
+  shot torrent 70 -lang ar -addon http://localhost:8099/manifest.json -play movie/tt0063350
+  shot torrent-far 45 -lang ar -addon http://localhost:8099/manifest.json -play movie/tt0063350 -at 500
+  kill $SERVER
 elif [ "$1" = long ]; then
   shot long 240 -lang ar -film https://archive.org/download/BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4 -at 60
 else

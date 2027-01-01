@@ -21,6 +21,10 @@ struct Track: Identifiable {
     @Published var delay = 0.0
     @Published var speed = 1.0
     @Published var source: Source?
+    /// How a torrent is coming along, while there is nothing to see.
+    @Published var note = ""
+    private var opening: Task<Void, Never>?
+    private var resumed = 0
     let mpv = Mpv()
     private var found = Found()
     private var tried = Set<String>()
@@ -43,7 +47,7 @@ struct Track: Identifiable {
         open()
     }
     private func open() {
-        error = ""; shown = false; waiting = true; at = 0; all = 0; ahead = 0; tried = []; found = Found(); subs = []; sub = ""
+        resumed = 0; error = ""; shown = false; waiting = true; at = 0; all = 0; ahead = 0; tried = []; found = Found(); subs = []; sub = ""
         choosing?.cancel(); own = play.source != nil; starved = false; seeking = false
         // Opened from a room there is only a number: the rest comes from the add-ons.
         if play.item.type == "series", play.episodes.isEmpty {
@@ -72,7 +76,7 @@ struct Track: Identifiable {
                 if !own, tried.isEmpty, let b = f.list.first, b.score >= 100 || Date().timeIntervalSince(begun) > 2.5 { start(b) }
             }
             if Task.isCancelled { return }
-            if !own && tried.isEmpty { if let b = found.list.first { start(b) } else { fail(SourcesSheet.none(found.torrents)) } }
+            if !own && tried.isEmpty { if let b = Party.shared.share(play).flatMap({ s in found.list.first(where: s.fits) ?? s.made }) ?? found.list.first { start(b) } else { fail(SourcesSheet.none(found.torrents)) } }
         }
     }
     func choose(_ s: Source) { keep(); let t = at; own = true; start(s, from: t > 5 ? t : nil) }
@@ -88,11 +92,25 @@ struct Track: Identifiable {
         mpv.run("change-list", "http-header-fields", "clr", "")
         for (k, v) in s.headers where !(k + v).contains(where: \.isNewline) { mpv.run("change-list", "http-header-fields", "append", "\(k): \(v)") }
         mpv.set("start", place > 5 ? "\(place)" : "none")
+        // People who share are slower to answer than a server is.
+        mpv.set("network-timeout", s.torrent ? "120" : "20")
         mpv.set("sub-delay", "0"); delay = 0
-        mpv.run("loadfile", s.url, "replace")
-        mpv.set("pause", "no")
+        opening?.cancel(); note = ""
+        if s.torrent {
+            mpv.run("stop")
+            opening = Task {
+                let words = Task { while !Task.isCancelled { let w = await Engine.shared.words(s); if !Task.isCancelled { note = shown && !waiting ? "" : w }; try? await Task.sleep(nanoseconds: 1_000_000_000) } }
+                defer { words.cancel() }
+                do {
+                    let r = try await Engine.shared.open(s)
+                    if Task.isCancelled { return }
+                    mpv.run("loadfile", r.url, "replace"); mpv.set("pause", "no")
+                    while !Task.isCancelled { try? await Task.sleep(nanoseconds: 1_000_000_000) }
+                } catch { if !Task.isCancelled { next(after: (error as? Engine.Trouble)?.text ?? "") } }
+            }
+        } else { Engine.shared.close(); mpv.run("loadfile", s.url, "replace"); mpv.set("pause", "no") }
         guardian?.cancel()
-        guardian = Task { try? await Task.sleep(nanoseconds: 20_000_000_000); if !Task.isCancelled && !shown && !own { next(after: L("المصدر ما يرد", "The source does not answer")) } }
+        guardian = Task { try? await Task.sleep(nanoseconds: s.torrent ? 35_000_000_000 : 20_000_000_000); if !Task.isCancelled && !shown && !own { next(after: L("المصدر ما يرد", "The source does not answer")) } }
         fetching?.cancel()
         fetching = Task {
             let l = await Subtitles.find(play.item.type, play.video, s)
@@ -102,7 +120,7 @@ struct Track: Identifiable {
     private func next(after why: String) {
         if !own, tried.count < 6, let s = found.list.first(where: { !tried.contains($0.url) }) { start(s) } else { fail(why) }
     }
-    private func fail(_ s: String) { guardian?.cancel(); error = s; waiting = false }
+    private func fail(_ s: String) { guardian?.cancel(); opening?.cancel(); note = ""; error = s; waiting = false }
 
     private func heard(_ n: Mpv.News) {
         switch n {
@@ -122,6 +140,8 @@ struct Track: Identifiable {
         case .loaded: pickSub()
         case .failed(let s): next(after: L("المصدر ما اشتغل", "The source did not play") + " (\(s))")
         case .ended:
+            // Broken off long before its end is not the end: it goes on from there.
+            if let s = source, shown, all > 0, at < all - max(60, all * 0.1), resumed < 5 { resumed += 1; start(s, from: max(6, at)); return }
             keep(at: all)
             if let e = following, Prefs.shared.nextEpisode { go(e) } else { Stage.shared.play = nil }
         }
@@ -154,12 +174,12 @@ struct Track: Identifiable {
         return e.season == 0 || (e.date.map { $0 > Date() } ?? false) ? nil : e
     }
     func go(_ e: Episode) { change(Stage.Play(item: play.item, video: e.id, label: e.label, episodes: play.episodes)) }
-    func change(_ p: Stage.Play) { keep(); mpv.run("stop"); source = nil; play = p; open() }
+    func change(_ p: Stage.Play) { keep(); mpv.run("stop"); opening?.cancel(); note = ""; source = nil; play = p; open() }
     func keep(at t: Double? = nil) {
         saved = Date().timeIntervalSince1970
         if shown { Store.shared.watched(play.item, video: play.video, at: t ?? at, of: all, next: following?.id) }
     }
-    func close() { keep(); if Party.shared.player === self { Party.shared.player = nil }; choosing?.cancel(); guardian?.cancel(); fetching?.cancel(); mpv.close(); UIApplication.shared.isIdleTimerDisabled = false }
+    func close() { keep(); if Party.shared.player === self { Party.shared.player = nil }; choosing?.cancel(); guardian?.cancel(); fetching?.cancel(); opening?.cancel(); mpv.close(); Engine.shared.close(); UIApplication.shared.isIdleTimerDisabled = false }
 }
 
 private struct Surface: UIViewRepresentable {
@@ -218,7 +238,7 @@ struct PlayerView: View {
                 if flash != 0 {
                     Image(systemName: flash > 0 ? "goforward.10" : "gobackward.10").font(.system(size: 40, weight: .bold)).position(x: g.size.width * (flash > 0 ? 0.8 : 0.2), y: g.size.height / 2).allowsHitTesting(false)
                 }
-                if !m.error.isEmpty { trouble } else if m.waiting { ProgressView().controlSize(.large).tint(.white).allowsHitTesting(false) }
+                if !m.error.isEmpty { trouble } else if m.waiting { VStack(spacing: 14) { ProgressView().controlSize(.large).tint(.white); if !m.note.isEmpty { Text(m.note).font(.subheadline.weight(.semibold)).monospacedDigit().padding(.horizontal, 14).padding(.vertical, 8).glass(Capsule()) } }.allowsHitTesting(false) }
                 if let w = waits { w }
                 if bars || !m.error.isEmpty { controls.transition(.opacity) }
             }

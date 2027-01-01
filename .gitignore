@@ -2,6 +2,7 @@ target/
 dist/
 data/
 engine/
+!/ios/engine/
 *.exe
 *.old*
 assets/fonts/

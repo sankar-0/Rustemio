@@ -94,6 +94,10 @@ final class Prefs: ObservableObject {
     @Published var photoStamp = 0
     /// Never from the account's address: this name goes out to parties.
     var shownName: String { let n = nick.trimmingCharacters(in: .whitespaces); return n.isEmpty ? L("زائر", "Guest") : n }
+    @Published var torrents: Bool { didSet { d.set(torrents, forKey: "torrents") } }
+    /// Asked from any thread.
+    static var torrentsOn: Bool { UserDefaults.standard.bool(forKey: "torrents") }
+    @Published var cellular: Bool { didSet { d.set(cellular, forKey: "cellular") } }
     @Published var anime: Bool { didSet { d.set(anime, forKey: "anime") } }
     @Published var quality: Int { didSet { d.set(quality, forKey: "quality") } }
     @Published var auto: Bool { didSet { d.set(auto, forKey: "auto") } }
@@ -102,11 +106,12 @@ final class Prefs: ObservableObject {
     @Published var subLang: String { didSet { d.set(subLang, forKey: "subLang") } }
     @Published var subSize: Double { didSet { d.set(subSize, forKey: "subSize") } }
     private init() {
-        d.register(defaults: ["lang": Locale.preferredLanguages.first?.hasPrefix("ar") == true ? "ar" : "en", "party": true, "anime": true, "quality": 1080, "auto": true, "nextEpisode": true, "subs": true, "subLang": "ara", "subSize": 22.0])
+        d.register(defaults: ["lang": Locale.preferredLanguages.first?.hasPrefix("ar") == true ? "ar" : "en", "party": true, "torrents": true, "cellular": true, "anime": true, "quality": 1080, "auto": true, "nextEpisode": true, "subs": true, "subLang": "ara", "subSize": 22.0])
         let l = d.string(forKey: "lang") ?? "ar"
         d.register(defaults: ["arabic": l == "ar"])
         // A face of their own from the first day.
         if d.object(forKey: "face") == nil { d.set(Int.random(in: 0..<72), forKey: "face") }
+        torrents = d.bool(forKey: "torrents"); cellular = d.bool(forKey: "cellular")
         party = d.bool(forKey: "party"); nick = d.string(forKey: "nick") ?? ""; face = d.integer(forKey: "face"); picture = d.string(forKey: "picture") ?? ""
         lang = l; arabic = d.bool(forKey: "arabic"); anime = d.bool(forKey: "anime"); quality = d.integer(forKey: "quality")
         auto = d.bool(forKey: "auto"); nextEpisode = d.bool(forKey: "nextEpisode"); subs = d.bool(forKey: "subs"); subLang = d.string(forKey: "subLang") ?? "ara"; subSize = d.double(forKey: "subSize")

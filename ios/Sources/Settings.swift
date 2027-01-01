@@ -22,6 +22,8 @@ struct SettingsView: View {
             Section(L("التشغيل", "Playback")) {
                 Picker(L("الجودة المفضلة", "Preferred quality"), selection: $prefs.quality) { Text("4K").tag(2160); Text("1080p").tag(1080); Text("720p").tag(720); Text("480p").tag(480) }
                 Toggle(L("اختيار أفضل مصدر تلقائياً", "Pick the best source by itself"), isOn: $prefs.auto)
+                Toggle(L("تشغيل التورنت", "Play torrents"), isOn: $prefs.torrents)
+                if prefs.torrents { Toggle(L("التورنت على بيانات الجوال", "Torrents on mobile data"), isOn: $prefs.cellular) }
                 Toggle(L("الحلقة التالية تلقائياً", "Next episode by itself"), isOn: $prefs.nextEpisode)
             }.listRowBackground(Ink.card)
             Section(L("الترجمة", "Subtitles")) {
@@ -77,7 +79,7 @@ struct AddonsView: View {
                 TextField("https://…/manifest.json", text: $link).keyboardType(.URL).textInputAutocapitalization(.never).autocorrectionDisabled().environment(\.layoutDirection, .leftToRight)
                 Button { Task { busy = true; bad = !(await store.install(link)); if !bad { link = "" }; busy = false } } label: { HStack { Text(L("تثبيت", "Install")).bold(); Spacer(); if busy { ProgressView() } } }.disabled(link.isEmpty || busy)
                 if bad { Text(L("الرابط ما هو رابط إضافة", "That is not an add-on")).foregroundStyle(.red) }
-            } footer: { Text(L("هذي النسخة تشغّل الروابط المباشرة بس، وإضافات التورنت ما تشتغل فيها إلا مع خدمة مثل Real-Debrid.", "This version plays direct links only; torrent add-ons need a service such as Real-Debrid.")) }.listRowBackground(Ink.card)
+            } footer: { Text(L("الصق رابط الإضافة. إضافات الروابط المباشرة والتورنت كلها تشتغل.", "Paste an add-on's link. Both direct links and torrents play.")) }.listRowBackground(Ink.card)
             Section {
                 ForEach(store.addons) { a in
                     HStack(spacing: 12) {

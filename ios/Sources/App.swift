@@ -46,7 +46,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
                 .preferredColorScheme(.dark).tint(.white)
                 .id(prefs.lang)
         }
-        .onChange(of: phase) { p in if p == .active { Party.shared.wake(); Task { await store.refresh() } } }
+        .onChange(of: phase) { p in if p == .active { Engine.shared.wake(); Party.shared.wake(); Task { await store.refresh() } } }
     }
 }
 

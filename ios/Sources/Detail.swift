@@ -182,7 +182,7 @@ struct SourcesSheet: View {
                 }
                 if !done { HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear) }
                 else if found.list.isEmpty { Text(Self.none(found.torrents)).foregroundStyle(Ink.dim).listRowBackground(Color.clear) }
-                else if found.torrents > 0 { Text(L("فيه \(found.torrents) مصدر تورنت مخفي، هذي النسخة ما تشغّل التورنت", "\(found.torrents) torrents are hidden; this version does not play them")).font(.caption).foregroundStyle(Ink.dim).listRowBackground(Color.clear) }
+                else if found.torrents > 0 { Text(L("فيه \(found.torrents) مصدر تورنت مخفي، شغّل التورنت من الإعدادات", "\(found.torrents) torrents are hidden; turn them on in Settings")).font(.caption).foregroundStyle(Ink.dim).listRowBackground(Color.clear) }
             }
             .scrollContentBackground(.hidden)
             .navigationTitle(L("المصادر", "Sources")).navigationBarTitleDisplayMode(.inline)
@@ -192,7 +192,7 @@ struct SourcesSheet: View {
         .task { for await f in Sources.find(type, video) { found = f }; done = true }
     }
     static func none(_ torrents: Int) -> String {
-        torrents > 0 ? L("المشغل سليم، لكن كل المصادر (\(torrents)) تورنت، ونسخة الآيفون ما تشغّل التورنت. تحتاج إضافة تعطي روابط مباشرة، أو Torrentio مع Real-Debrid.", "The player is fine, but all \(torrents) sources are torrents, which this version cannot play. Use an add-on with direct links, or Torrentio with Real-Debrid.")
-            : L("ما فيه مصادر. ضيف إضافة تعطي روابط مباشرة من الإعدادات.", "No sources. Install an add-on that gives direct links from Settings.")
+        torrents > 0 ? L("كل المصادر (\(torrents)) تورنت، والتورنت مطفي. شغّله من الإعدادات.", "All \(torrents) sources are torrents, and torrents are off. Turn them on in Settings.")
+            : L("ما فيه مصادر. ضيف إضافة مصادر من الإعدادات.", "No sources. Install an add-on that gives them from Settings.")
     }
 }
