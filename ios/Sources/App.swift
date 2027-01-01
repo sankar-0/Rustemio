@@ -3,6 +3,22 @@ import AVFoundation
 
 final class AppDelegate: NSObject, UIApplicationDelegate {
     /// Films lie down, the rest stands.
+    func application(_ a: UIApplication, didFinishLaunchingWithOptions o: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
+        // A server that hangs up while something is being written to it must not end the app.
+        signal(SIGPIPE, SIG_IGN)
+        #if DEBUG
+        signal(SIGPIPE) { _ in var t = Array("== signal 13, ignored\n".utf8); write(2, &t, t.count) }
+        for s in [SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGTRAP, SIGTERM] {
+            signal(s) { n in
+                var t = Array("== signal \(n)\n".utf8); write(2, &t, t.count)
+                var f = [UnsafeMutableRawPointer?](repeating: nil, count: 64)
+                backtrace_symbols_fd(&f, backtrace(&f, 64), 2)
+                signal(n, SIG_DFL); raise(n)
+            }
+        }
+        #endif
+        return true
+    }
     static var turn: UIInterfaceOrientationMask = UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait
     func application(_ a: UIApplication, supportedInterfaceOrientationsFor w: UIWindow?) -> UIInterfaceOrientationMask { Self.turn }
     @MainActor static func orient(_ m: UIInterfaceOrientationMask) {

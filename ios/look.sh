@@ -1,16 +1,19 @@
 #!/bin/bash
-# Opens the screens in a simulator and takes their pictures: bash look.sh pages|player|party
+# Opens the screens in a simulator and takes their pictures: bash look.sh pages|player|party|long
 mkdir -p shots
 ID=io.github.sankar0.rustemio
 U=$(xcrun simctl list devices available | grep "iPhone 17 Pro (" | head -1 | grep -oE "[0-9A-F-]{36}")
 xcrun simctl boot "$U"; xcrun simctl bootstatus "$U" -b > /dev/null
 xcrun simctl install "$U" build/Build/Products/Debug-iphonesimulator/Rustemio.app || exit 1
+# The home screen needs a moment to know of it.
+sleep 15
 shot() { # name, seconds, arguments
   local n=$1 s=$2; shift 2
   xcrun simctl terminate "$U" $ID 2> /dev/null
   xcrun simctl launch --stdout="$PWD/shots/$n.log" --stderr="$PWD/shots/$n.log" "$U" $ID "$@"
-  sleep "$s"; xcrun simctl io "$U" screenshot "shots/$n.png" 2> /dev/null
-  xcrun simctl spawn "$U" launchctl list | grep -q $ID || { echo "$n: the app is gone"; touch shots/FAILED; }
+  for ((i = 0; i < s; i += 10)); do sleep $((s - i < 10 ? s - i : 10)); ps -axo rss,command | grep "[R]ustemio.app/Rustemio" | awk -v n="$n" -v t="$i" '{ print n, t "s", int($1 / 1024) " MB" }'; done
+  xcrun simctl io "$U" screenshot "shots/$n.png" 2> /dev/null
+  xcrun simctl spawn "$U" launchctl list | grep -q $ID || { echo "$n: the app is gone"; touch shots/FAILED; sleep 20; }
 }
 if [ "$1" = pages ]; then
   shot warm 40 -lang ar
@@ -30,6 +33,8 @@ elif [ "$1" = party ]; then
   shot party 20 -lang ar -tab 3 -screen party -room "$CODE"
   shot watch 120 -lang ar -room "$CODE" -film $B -at 60
   xcrun simctl terminate "$U" $ID
+elif [ "$1" = long ]; then
+  shot long 240 -lang ar -film https://archive.org/download/BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4 -at 60
 else
   B=https://archive.org/download/BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4
   # An add-on whose first source is broken: the second has to play by itself.
@@ -44,5 +49,6 @@ else
   shot certificate 15 -lang en -film https://expired.badssl.com/film.mp4
   kill $SERVER
 fi
-cp ~/Library/Logs/DiagnosticReports/Rustemio* shots/ 2> /dev/null
+find ~/Library/Logs/DiagnosticReports ~/Library/Logs/CoreSimulator/"$U" -name "Rustemio*" -exec cp {} shots/ \; 2> /dev/null
+[ -e shots/FAILED ] && xcrun simctl spawn "$U" log show --last 10m --style compact --predicate 'eventMessage CONTAINS "rustemio" AND process != "Rustemio"' 2> /dev/null | grep -iE "exit|kill|crash|termin|jetsam" | tail -40 > shots/why.txt
 [ ! -e shots/FAILED ]
