@@ -58,6 +58,9 @@ struct Track: Identifiable {
     }
     func choose(_ s: Source) { keep(); let t = at; own = true; start(s, from: t > 5 ? t : nil) }
     private func start(_ s: Source, from: Double? = nil) {
+        #if DEBUG
+        print("source", s.url)
+        #endif
         source = s; tried.insert(s.url); error = ""; shown = false; waiting = true; saved = Date().timeIntervalSince1970
         var place = from ?? Store.shared.place(play.item.id, play.video)
         #if DEBUG
@@ -269,7 +272,7 @@ struct PlayerView: View {
             ForEach(langs, id: \.self) { l in
                 Menu(Lang.name(l)) {
                     ForEach(Array(m.subs.filter { Lang.short($0.lang) == l }.prefix(20).enumerated()), id: \.element.id) { n, s in
-                        Button { m.use(s) } label: { Label("\(n + 1) · \(s.addon)", systemImage: m.sub == s.id ? "checkmark" : "") }
+                        Button { m.use(s) } label: { Label(String(n + 1) + " · " + s.addon, systemImage: m.sub == s.id ? "checkmark" : "") }
                     }
                 }
             }

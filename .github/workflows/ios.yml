@@ -12,7 +12,8 @@ jobs:
     steps:
       - uses: actions/checkout@v5
       - run: which xcodegen || brew install xcodegen
-      - run: xcodegen
+      # What mpv checks https with.
+      - run: cp /etc/ssl/cert.pem Resources/cacert.pem && grep -c BEGIN Resources/cacert.pem && xcodegen
       - name: Build
         run: |
           set -o pipefail
@@ -25,19 +26,20 @@ jobs:
       - uses: actions/upload-artifact@v4
         with: { name: ipa, path: ios/Rustemio.ipa, if-no-files-found: error }
   look:
+    strategy: { fail-fast: false, matrix: { part: [pages, player] } }
     runs-on: macos-26
     timeout-minutes: 60
     defaults: { run: { working-directory: ios } }
     steps:
       - uses: actions/checkout@v5
       - run: which xcodegen || brew install xcodegen
-      - run: xcodegen
+      - run: cp /etc/ssl/cert.pem Resources/cacert.pem && xcodegen
       - name: Build
         run: |
           set -o pipefail
           xcodebuild -project Rustemio.xcodeproj -scheme Rustemio -configuration Debug -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' -derivedDataPath build ARCHS=arm64 CODE_SIGNING_ALLOWED=NO build | tee build.log | grep -E "error:|BUILD|ld:" || { tail -40 build.log; exit 1; }
       - name: Look at every screen
-        run: bash look.sh
+        run: bash look.sh ${{ matrix.part }}
       - uses: actions/upload-artifact@v4
         if: always()
-        with: { name: screens, path: ios/shots }
+        with: { name: "screens-${{ matrix.part }}", path: ios/shots }

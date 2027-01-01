@@ -31,6 +31,8 @@ struct SettingsView: View {
             Section { NavigationLink { AddonsView() } label: { LabeledContent { Text("\(store.addons.count)") } label: { Label(L("الإضافات", "Add-ons"), systemImage: "puzzlepiece.extension.fill") } } }.listRowBackground(Ink.card)
             Section {} footer: { Text("Rustemio \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") · iOS").frame(maxWidth: .infinity) }
         }
+        // A white switch would hide its own white knob.
+        .toggleStyle(SwitchToggleStyle(tint: Color(red: 0.42, green: 0.46, blue: 0.56)))
         .scrollContentBackground(.hidden).background(Ink.bg.ignoresSafeArea())
         .navigationTitle(L("الإعدادات", "Settings"))
     }

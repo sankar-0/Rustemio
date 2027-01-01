@@ -121,7 +121,7 @@ struct DetailView: View {
     private var buttons: some View {
         HStack(spacing: 12) {
             Button { play(target.id, target.label) } label: {
-                Label(store.place(m.item.id, target.id) > 0 ? "\(L("أكمل", "Resume")) \(target.label)" : "\(L("شاهد", "Watch")) \(target.label)", systemImage: "play.fill").font(.headline).foregroundStyle(.black).padding(.horizontal, 28).padding(.vertical, 14).background(.white, in: Capsule())
+                Label([store.place(m.item.id, target.id) > 0 ? L("أكمل", "Resume") : L("شاهد", "Watch"), target.label].filter { !$0.isEmpty }.joined(separator: " "), systemImage: "play.fill").font(.headline).foregroundStyle(.black).padding(.horizontal, 28).padding(.vertical, 14).background(.white, in: Capsule())
             }.disabled(!m.ready && m.item.type != "movie")
             round("list.bullet", L("المصادر", "Sources")) { pick = target }
             round(store.has(m.item) ? "checkmark" : "plus", L("مكتبتي", "Library")) { store.toggle(m.item) }

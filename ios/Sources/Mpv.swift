@@ -41,6 +41,8 @@ final class Mpv {
         #else
         all["hwdec"] = "videotoolbox"
         #endif
+        // This build of mpv does not look at certificates unless it is told to, and has none of its own.
+        if let p = Bundle.main.path(forResource: "cacert", ofType: "pem") { all["tls-ca-file"] = p; all["tls-verify"] = "yes" }
         for (k, v) in all.merging(options, uniquingKeysWith: { $1 }) {
             let e = mpv_set_option_string(m, k, v)
             if e < 0 { print("mpv option \(k): \(String(cString: mpv_error_string(e)))") }

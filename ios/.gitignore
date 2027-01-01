@@ -5,3 +5,5 @@ Payload/
 shots/
 *.ipa
 *.log
+addon/
+Resources/cacert.pem

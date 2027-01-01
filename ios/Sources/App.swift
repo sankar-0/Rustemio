@@ -60,7 +60,11 @@ struct Root: View {
         }
         .fullScreenCover(item: $stage.play) { PlayerView(play: $0) }
         #if DEBUG
-        .task { Probe.run { path = [$0] } }
+        .task {
+            setvbuf(stdout, nil, _IONBF, 0)
+            if let a = UserDefaults.standard.string(forKey: "addon") { print("add-on", await Store.shared.install(a)) }
+            Probe.run { path = [$0] }
+        }
         #endif
     }
 }
