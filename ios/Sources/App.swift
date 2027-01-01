@@ -37,7 +37,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 /// What is asked to be played. The player covers everything else.
 @MainActor final class Stage: ObservableObject {
     static let shared = Stage()
-    struct Play: Identifiable { let id = UUID(); let item: Item; let video: String; let label: String; var episodes: [Episode] = []; var source: Source? }
+    struct Play: Identifiable { let id = UUID(); var item: Item; let video: String; var label: String; var episodes: [Episode] = []; var source: Source? }
     @Published var play: Play?
 }
 
