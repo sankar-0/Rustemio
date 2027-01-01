@@ -124,7 +124,8 @@ struct Source: Identifiable {
         file = hints["filename"].s; hash = hints["videoHash"].s
         headers = hints["proxyHeaders"]["request"].dict.compactMapValues { $0 as? String }
         title = [s["name"].s, s["title"].s.isEmpty ? s["description"].s : s["title"].s].filter { !$0.isEmpty }.joined(separator: "\n")
-        func number(_ p: String) -> String? { title.range(of: p, options: .regularExpression).map { String(title[$0]) } }
+        let words = title
+        func number(_ p: String) -> String? { words.range(of: p, options: .regularExpression).map { String(words[$0]) } }
         seeds = number("👤\\s*\\d+").flatMap { Int($0.filter(\.isNumber)) } ?? -1
         let said = number("💾\\s*[\\d.]+\\s*[GMT]B") ?? ""
         let told = (Double(said.filter { $0.isNumber || $0 == "." }) ?? 0) * (said.contains("TB") ? 1e12 : said.contains("GB") ? 1e9 : 1e6)
