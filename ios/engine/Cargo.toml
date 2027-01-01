@@ -21,3 +21,7 @@ lto = "thin"
 strip = "debuginfo"
 
 [workspace]
+
+# 0.7.0 with two lines changed in bind_device.rs: it knew macOS and not the iPhone.
+[patch.crates-io]
+librqbit-dualstack-sockets = { path = "sockets" }
