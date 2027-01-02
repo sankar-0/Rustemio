@@ -6,3 +6,10 @@ engine/
 *.exe
 *.old*
 assets/fonts/
+
+!/android/engine/
+android/**/build/
+android/.gradle/
+android/.kotlin/
+android/app/src/main/jniLibs/
+android/app/src/main/assets/avatars.json

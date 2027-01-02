@@ -1,0 +1,22 @@
+# The iPhone app's engine, as a library that Android can load.
+[package]
+name = "rustemio"
+version = "0.1.0"
+edition = "2024"
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+engine = { path = "../../ios/engine" }
+jni = "0.22"
+rustls-platform-verifier = "0.7"
+
+[profile.release]
+lto = "thin"
+strip = true
+
+[workspace]
+
+[patch.crates-io]
+librqbit-dualstack-sockets = { path = "../../ios/engine/sockets" }
