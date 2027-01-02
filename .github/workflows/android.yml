@@ -3,11 +3,12 @@ on:
   push: { branches: [android], paths: ["android/**", "ios/engine/**", "tools/ios-avatars.js", ".github/workflows/android.yml"] }
   workflow_dispatch:
 permissions: { contents: read }
-concurrency: { group: android-app, cancel-in-progress: true }
 jobs:
   # One machine for each kind of processor; the last two are for the emulators below.
   engine:
     strategy: { fail-fast: false, matrix: { abi: [arm64-v8a, armeabi-v7a, x86_64, x86] } }
+    # A later push waits for the engine that is being made, and then finds it kept.
+    concurrency: { group: "android-engine-${{ matrix.abi }}", cancel-in-progress: false }
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
