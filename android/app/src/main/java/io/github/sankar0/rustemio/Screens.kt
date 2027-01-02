@@ -182,9 +182,9 @@ private object Kept { val lists = mutableStateMapOf<String, List<Item>>(); var a
 
 // ---------------------------------------------------------------- search and library
 
-private class Look { var text by mutableStateOf(""); var found by mutableStateOf<List<Item>?>(null); var done = "" }
+private class Asked { var text by mutableStateOf(""); var found by mutableStateOf<List<Item>?>(null); var done = "" }
 @Composable fun SearchView() {
-    val m = kept("look") { Look() }; var busy by remember { mutableStateOf(false) }
+    val m = kept("look") { Asked() }; var busy by remember { mutableStateOf(false) }
     LaunchedEffect(m.text) {
         val q = m.text.trim(); if (q == m.done) return@LaunchedEffect
         if (q.length < 2) { m.found = null; m.done = ""; busy = false; return@LaunchedEffect }

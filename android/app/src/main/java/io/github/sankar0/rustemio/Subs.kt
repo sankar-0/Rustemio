@@ -40,7 +40,7 @@ import kotlin.math.abs
 /** How subtitles look. They are drawn by the app, so every kind looks the same. */
 object Look {
     val colors = listOf(Triple("أبيض", "White", Color.White), Triple("أصفر", "Yellow", Color(0xFFFFE04D)), Triple("رمادي", "Grey", Color(0xFFC7C7C7)), Triple("سماوي", "Cyan", Color(0xFF8CE6FF)), Triple("أخضر", "Green", Color(0xFF99FF9E)))
-    val fonts = listOf("" to L("خط الجهاز", "The device's own"), "serif" to L("نسخ", "Serif"), "monospace" to "Monospace")
+    val fonts get() = listOf("" to L("خط الجهاز", "The device's own"), "serif" to L("نسخ", "Serif"), "monospace" to "Monospace")
     private val own get() = Files.at("subtitle-font")
     private var stamp by mutableIntStateOf(0)
     private var made: Pair<Int, FontFamily?>? = null

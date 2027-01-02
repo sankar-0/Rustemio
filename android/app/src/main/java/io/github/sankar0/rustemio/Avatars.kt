@@ -77,7 +77,9 @@ object Avatars {
 private val paints = listOf(Triple(0xff5a5f, 0xc81d32, 0xffffff), Triple(0x4f9dff, 0x1b55d6, 0xffffff), Triple(0xffd94a, 0xf0b400, 0x2a2108), Triple(0x3ecf8e, 0x0d8a58, 0xffffff), Triple(0xa67bff, 0x6231d8, 0xffffff), Triple(0xff7fb8, 0xd8337f, 0xffffff),
     Triple(0x3fd6e0, 0x0c8da0, 0xffffff), Triple(0xb7e04a, 0x74a512, 0x1c260a), Triple(0x6e7bff, 0x3137b8, 0xffffff), Triple(0xe06bea, 0x9423a6, 0xffffff), Triple(0xaab4c4, 0x5f6b80, 0xffffff), Triple(0x4a4f5e, 0x1d2029, 0xffffff))
 @Composable fun Face(n: Int, mod: Modifier = Modifier) = Canvas(mod) {
-    val rad = size.minDimension / 2; val p = paints[maxOf(0, n) % 12]; fun c(v: Int) = Color(0xFF000000 or v.toLong()); val ink = c(p.third); val dark = c(0x14151a)
+    val rad = size.minDimension / 2; val p = paints[maxOf(0, n) % 12];
+    fun c(v: Int) = Color(0xFF000000 or v.toLong())
+    val ink = c(p.third); val dark = c(0x14151a)
     fun at(x: Double, y: Double) = Offset((center.x + x * rad).toFloat(), (center.y + y * rad).toFloat())
     fun box(x: Double, y: Double, w: Double, h: Double, r: Double, color: Color) = drawRoundRect(color, at(x, y), Size((w * rad).toFloat(), (h * rad).toFloat()), CornerRadius((r * rad).toFloat()))
     fun dot(x: Double, y: Double, k: Double) = drawCircle(ink, (k * rad).toFloat(), at(x, y))
