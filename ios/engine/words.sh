@@ -22,10 +22,10 @@ def ai(name, late, **j):
     n = ask("ai", t=100, title="Test", key="", **j)["job"]; begun = time.time(); r = {}
     while time.time() - begun < 25:
         r = ask("ai-at", job=n, t=100 + time.time() - begun, loaded=600)
-        if sum(1 for l in r["cues"] if l[0] > 100) > 20: break
+        if sum(1 for l in r["cues"] if l[0] > 100) > 20 and any(99 < l[0] < 112 for l in r["cues"]): break
         time.sleep(1)
     now = [l for l in r["cues"] if l[0] > 98]
-    check(name, len(now) > 20 and all(re.search("[\u0600-\u06ff]", l[2]) for l in now), f"{time.time() - begun:.1f} s", r["from"], r["fails"], now[:3])
+    check(name, len(now) > 20 and now[0][0] < 112 and all(re.search("[\u0600-\u06ff]", l[2]) for l in now), f"{time.time() - begun:.1f} s", r["from"], r["fails"], now[:3])
     times = [l[0] for l in c]
     check(name + ", at its time", bool(now) and all(min(abs(l[0] + late - t) for t in times) < 0.1 for l in now))
     return n

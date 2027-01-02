@@ -27,7 +27,14 @@ pub async fn ask(what: &str, j: &Value) -> Option<Value> {
         }
         "services" => json!({ "names": extra::SERVICES.iter().map(|s| s.0).collect::<Vec<_>>() }),
         "sets" => json!({ "items": items(&stream::iter(extra::SETS).map(extra::set_card).buffered(8).filter_map(|x| async { x }).collect::<Vec<_>>().await) }),
-        "person" => { let [films, shows] = extra::works(&s("name")).await; json!({ "films": items(&films), "shows": items(&shows) }) }
+        "person" => {
+            // The fuller list may be slow to come; the quick one then stands in for it.
+            let name = s("name");
+            let ([mut films, mut shows], [f, t]) = futures::join!(extra::works(&name), extra::works_fast_jw(&name));
+            if films.is_empty() { films = f; }
+            if shows.is_empty() { shows = t; }
+            json!({ "films": items(&films), "shows": items(&shows) })
+        }
         _ => return None,
     })
 }

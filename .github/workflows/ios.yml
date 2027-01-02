@@ -2,7 +2,7 @@ name: iOS
 on:
   push: { branches: [ios], paths: ["ios/**", "tools/ios-avatars.js", ".github/workflows/ios.yml"] }
   workflow_dispatch:
-permissions: { contents: read }
+permissions: { contents: read, actions: read }
 concurrency: { group: ios-app, cancel-in-progress: true }
 jobs:
   # The engine by itself, where a machine is free at once.
@@ -33,24 +33,32 @@ jobs:
         with: { path: "~/.cargo/registry\nios/engine/target", key: "engine-${{ hashFiles('ios/engine/**', 'ios/engine.sh', 'src/ar.rs', 'src/beat.rs', 'src/cue.rs', 'src/extra.rs', 'src/index.rs', 'src/inside.rs', 'src/logos.rs', 'src/said.rs') }}", restore-keys: engine- }
       - run: X=$(ls -d /Applications/Xcode_26*.app | grep -viE "beta|_rc" | sort -V | tail -1) && sudo xcode-select -s "$X" && xcodebuild -version
       - if: steps.kept.outputs.cache-hit != 'true'
-        run: bash engine.sh
-      - uses: actions/upload-artifact@v4
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: ${{ matrix.on == 'macos-15-intel' && 'bash unless.sh' || '' }} bash engine.sh
+      - if: env.LATE != '1'
+        uses: actions/upload-artifact@v4
         with: { name: "engine-${{ matrix.on }}", path: "ios/engine/target/*/release/libengine.a", if-no-files-found: error }
-      - uses: actions/cache@v4
+      - if: env.LATE != '1'
+        uses: actions/cache@v4
         with: { path: ios/build/SourcePackages, key: "packages-${{ hashFiles('ios/project.yml') }}", restore-keys: packages- }
-      - run: which xcodegen || brew install xcodegen
+      - if: env.LATE != '1'
+        run: which xcodegen || brew install xcodegen
       # What mpv checks https with.
-      - run: node ../tools/ios-avatars.js && cp /etc/ssl/cert.pem Resources/cacert.pem && grep -c BEGIN Resources/cacert.pem && xcodegen
+      - if: env.LATE != '1'
+        run: node ../tools/ios-avatars.js && cp /etc/ssl/cert.pem Resources/cacert.pem && grep -c BEGIN Resources/cacert.pem && xcodegen
       - name: Build
+        if: env.LATE != '1'
         run: |
           set -o pipefail
           xcodebuild -project Rustemio.xcodeproj -scheme Rustemio -configuration Release -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO build | tee build.log | grep -E "error:|warning: unre|BUILD|ld:" || { tail -40 build.log; exit 1; }
       - name: Pack
+        if: env.LATE != '1'
         run: |
           mkdir Payload && cp -R build/Build/Products/Release-iphoneos/Rustemio.app Payload/
           lipo -info Payload/Rustemio.app/Rustemio && plutil -p Payload/Rustemio.app/Info.plist && ls -la Payload/Rustemio.app
           zip -qry Rustemio.ipa Payload && ls -la Rustemio.ipa
-      - uses: actions/upload-artifact@v4
+      - if: env.LATE != '1'
+        uses: actions/upload-artifact@v4
         with: { name: "ipa-${{ matrix.on }}", path: ios/Rustemio.ipa, if-no-files-found: error }
   look:
     needs: ipa
