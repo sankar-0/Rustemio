@@ -71,11 +71,13 @@ struct HomeView: View {
             LazyVStack(alignment: .leading, spacing: 28) {
                 Hero(items: hero)
                 RowView(title: L("أكمل المشاهدة", "Continue watching"), items: store.going) { store.dismiss($0) }
+                if prefs.services { ServicesRow() }
                 ForEach(Array(lists.prefix(2))) { CatalogRow(catalog: $0) }
                 if prefs.anime {
                     RowView(title: L("أنمي", "Anime"), items: anime[0])
                     RowView(title: L("أفلام أنمي", "Anime films"), items: anime[1])
                 }
+                if prefs.sets { SetsRow() }
                 ForEach(Array(lists.dropFirst(2))) { CatalogRow(catalog: $0) }
             }.padding(.bottom, 30)
         }
@@ -200,6 +202,7 @@ struct Grid: View {
 
 struct SearchView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var prefs: Prefs
     @State private var text = ""
     @State private var found: [Item] = []
     @State private var busy = false
@@ -252,6 +255,7 @@ struct SearchView: View {
 
 struct LibraryView: View {
     @EnvironmentObject var store: Store
+    @EnvironmentObject var prefs: Prefs
     @EnvironmentObject var hearts: Hearts
     @State private var kind = ""
     var body: some View {

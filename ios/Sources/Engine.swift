@@ -18,6 +18,11 @@ import Network
         }
         return await base!.value
     }
+    /// Subtitles and the pages around a title, which the engine has from Rustemio for Windows.
+    func ask(_ what: String, _ body: [String: Any], timeout: TimeInterval = 30) async -> J? {
+        guard let b = await address() else { return nil }
+        return await Net.post("\(b)/\(what)", body, timeout: timeout)
+    }
     /// What may be started now; nil when it may.
     func no(_ s: Source) -> String? {
         guard s.torrent else { return nil }

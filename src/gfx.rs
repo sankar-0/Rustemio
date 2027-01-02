@@ -113,7 +113,7 @@ impl T {
     pub const fn body(mut self) -> T { self.wide = false; self }
 }
 
-pub fn is_arabic(s: &str) -> bool { s.chars().any(|c| matches!(c, '\u{600}'..='\u{6ff}' | '\u{750}'..='\u{77f}' | '\u{fb50}'..='\u{fdff}' | '\u{fe70}'..='\u{fefc}')) }
+pub use crate::cue::is_arabic;
 
 #[derive(Clone)]
 pub struct Bmp { pub brush: ID2D1BitmapBrush1, pub w: f32, pub h: f32,

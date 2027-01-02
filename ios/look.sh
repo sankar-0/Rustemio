@@ -1,5 +1,5 @@
 #!/bin/bash
-# Opens the screens in a simulator and takes their pictures: bash look.sh pages|player|party|long|torrent
+# Opens the screens in a simulator and takes their pictures: bash look.sh pages|player|subs|party|long|torrent
 mkdir -p shots
 ID=io.github.sankar0.rustemio
 U=$(xcrun simctl list devices available | grep "iPhone 17 Pro (" | head -1 | grep -oE "[0-9A-F-]{36}")
@@ -26,6 +26,23 @@ if [ "$1" = pages ]; then
   shot settings 8 -lang ar -tab 3
   shot hearts 6 -lang ar -tab 2 -kind heart
   shot profile 14 -lang ar -tab 3 -screen profile
+  shot subs-settings 8 -lang ar -tab 3 -screen subs
+  shot around 20 -lang ar -tab 3 -screen around
+  shot service 14 -lang ar -tab 3 -screen service
+elif [ "$1" = subs ]; then
+  # English lines only: the Arabic has to come by itself.
+  mkdir -p addon/stream/movie addon/subtitles/movie
+  python3 lines.py 0 > addon/en.srt
+  echo '{"id":"test.subs","version":"1.0.0","name":"Subs","resources":["stream","subtitles"],"types":["movie"],"idPrefixes":["tt"],"catalogs":[]}' > addon/manifest.json
+  echo '{"streams":[{"name":"Good 720p","url":"https://archive.org/download/BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4"}]}' > addon/stream/movie/tt9999999.json
+  echo '{"subtitles":[{"id":"1","lang":"eng","url":"http://localhost:8099/en.srt"}]}' > addon/subtitles/movie/tt9999999.json
+  python3 serve.py addon 8099 > addon.log 2>&1 & SERVER=$!
+  shot warm 30 -lang ar
+  shot ai 35 -lang ar -addon http://localhost:8099/manifest.json -play movie/tt9999999 -at 100
+  shot ai-later 50 -lang ar -addon http://localhost:8099/manifest.json -play movie/tt9999999 -at 200
+  shot sync 32 -lang ar -addon http://localhost:8099/manifest.json -play movie/tt9999999 -at 100 -sheet sync
+  shot english 30 -lang en -subLang eng -subBox YES -subColor 1 -addon http://localhost:8099/manifest.json -play movie/tt9999999 -at 100
+  kill $SERVER
 elif [ "$1" = party ]; then
   # Two rooms' ends: this app, and Rustemio for Windows entering with the same code from elsewhere.
   CODE=$(cat room.txt); B=https://archive.org/download/BigBuckBunny_124/Content/big_buck_bunny_720p_surround.mp4

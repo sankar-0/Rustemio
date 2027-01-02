@@ -89,6 +89,7 @@ struct DetailView: View {
                 if !m.desc.isEmpty { Text(m.desc).font(.callout).foregroundStyle(.white.opacity(0.86)).lineSpacing(4).frame(maxWidth: .infinity, alignment: .leading) }
                 if !m.ready { ProgressView().padding(30) }
                 if !m.episodes.isEmpty { list }
+                if m.ready { AroundView(item: m.item).padding(.horizontal, -18) }
             }.padding(.horizontal, 18).padding(.bottom, 40)
         }
         .background(alignment: .top) {
@@ -99,7 +100,7 @@ struct DetailView: View {
         .navigationBarTitleDisplayMode(.inline)
         .toolbarBackground(.hidden, for: .navigationBar)
         .task { await m.load(); if season < 0 { season = m.next?.season ?? 1 } }
-        .sheet(item: $pick) { t in SourcesSheet(type: m.item.type, video: t.id) { s in play(t.id, t.label, s) } }
+        .sheet(item: $pick) { t in SourcesSheet(type: m.item.type, video: t.id, anime: m.item.drawn) { s in play(t.id, t.label, s) } }
     }
     private func play(_ video: String, _ label: String, _ s: Source? = nil) {
         // Without the wish for the best one, the list comes first.
@@ -165,6 +166,7 @@ struct DetailView: View {
 
 struct SourcesSheet: View {
     let type: String, video: String
+    var anime = false
     let choose: (Source) -> Void
     @Environment(\.dismiss) private var dismiss
     @State private var found = Found()
@@ -189,7 +191,7 @@ struct SourcesSheet: View {
             .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("إغلاق", "Close")) { dismiss() } } }
         }
         .presentationDetents([.medium, .large])
-        .task { for await f in Sources.find(type, video) { found = f }; done = true }
+        .task { for await f in Sources.find(type, video, anime: anime) { found = f }; done = true }
     }
     static func none(_ torrents: Int) -> String {
         torrents > 0 ? L("كل المصادر (\(torrents)) تورنت، والتورنت مطفي. شغّله من الإعدادات.", "All \(torrents) sources are torrents, and torrents are off. Turn them on in Settings.")

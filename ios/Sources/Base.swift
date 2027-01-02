@@ -38,9 +38,9 @@ enum Net {
         guard let u = URL(string: url), let (d, a) = try? await session.data(from: u), (a as? HTTPURLResponse)?.statusCode == 200 else { return nil }
         return String(decoding: d, as: UTF8.self)
     }
-    static func post(_ url: String, _ body: Any) async -> J? {
+    static func post(_ url: String, _ body: Any, timeout: TimeInterval = 20) async -> J? {
         guard let u = URL(string: url), let b = try? JSONSerialization.data(withJSONObject: body) else { return nil }
-        var r = URLRequest(url: u, timeoutInterval: 20)
+        var r = URLRequest(url: u, timeoutInterval: timeout)
         r.httpMethod = "POST"; r.httpBody = b
         r.setValue("application/json", forHTTPHeaderField: "Content-Type")
         guard let (d, a) = try? await session.data(for: r), (200..<300).contains((a as? HTTPURLResponse)?.statusCode ?? 0) else { return nil }
@@ -52,17 +52,17 @@ enum Net {
 
 /// The sign-in lives in the system's keychain and nowhere else.
 enum Keychain {
-    private static let base: [String: Any] = [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "rustemio", kSecAttrAccount as String: "stremio"]
-    static func read() -> String? {
-        var q = base; q[kSecReturnData as String] = true
+    private static func base(_ name: String) -> [String: Any] { [kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: "rustemio", kSecAttrAccount as String: name] }
+    static func read(_ name: String = "stremio") -> String? {
+        var q = base(name); q[kSecReturnData as String] = true
         var out: AnyObject?
         guard SecItemCopyMatching(q as CFDictionary, &out) == errSecSuccess, let d = out as? Data else { return nil }
         return String(data: d, encoding: .utf8)
     }
-    static func write(_ s: String?) {
-        SecItemDelete(base as CFDictionary)
+    static func write(_ s: String?, _ name: String = "stremio") {
+        SecItemDelete(base(name) as CFDictionary)
         guard let s else { return }
-        var q = base
+        var q = base(name)
         q[kSecValueData as String] = Data(s.utf8)
         q[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
         SecItemAdd(q as CFDictionary, nil)
@@ -105,6 +105,37 @@ final class Prefs: ObservableObject {
     @Published var subs: Bool { didSet { d.set(subs, forKey: "subs") } }
     @Published var subLang: String { didSet { d.set(subLang, forKey: "subLang") } }
     @Published var subSize: Double { didSet { d.set(subSize, forKey: "subSize") } }
+    // Subtitles
+    @AppStorage("ai") var ai = true
+    /// "none": when there is no Arabic; "always"; "never": only when it is picked.
+    @AppStorage("aiWhen") var aiWhen = "none"
+    @AppStorage("autoSync") var autoSync = true
+    @AppStorage("subShift") var subShift = 0.0
+    @AppStorage("quietNotes") var quietNotes = false
+    @AppStorage("ass") var ass = false
+    @AppStorage("subPos") var subPos = 22.0
+    @AppStorage("subEdge") var subEdge = 1.5
+    @AppStorage("subColor") var subColor = 0
+    @AppStorage("subBox") var subBox = false
+    @AppStorage("subFont") var subFont = ""
+    // Playing
+    @AppStorage("audioLang") var audioLang = ""
+    @AppStorage("skip") var skip = true
+    @AppStorage("autoSkip") var autoSkip = false
+    @AppStorage("sameSource") var sameSource = true
+    @AppStorage("fill") var fill = false
+    /// 0 stands for the quality of films.
+    @AppStorage("qualitySeries") var qualitySeries = 0
+    @AppStorage("qualityAnime") var qualityAnime = 0
+    // Pages
+    @AppStorage("cast") var cast = true
+    @AppStorage("similar") var similar = true
+    @AppStorage("offers") var offers = true
+    @AppStorage("services") var services = true
+    @AppStorage("sets") var sets = true
+    @AppStorage("theme") var theme = "midnight"
+    func wanted(_ type: String, anime: Bool) -> Int { anime && qualityAnime > 0 ? qualityAnime : type == "series" && qualitySeries > 0 ? qualitySeries : quality }
+
     private init() {
         d.register(defaults: ["lang": Locale.preferredLanguages.first?.hasPrefix("ar") == true ? "ar" : "en", "party": true, "torrents": true, "cellular": true, "anime": true, "quality": 1080, "auto": true, "nextEpisode": true, "subs": true, "subLang": "ara", "subSize": 22.0])
         let l = d.string(forKey: "lang") ?? "ar"
@@ -122,7 +153,8 @@ func L(_ ar: String, _ en: String) -> String { Prefs.shared.lang == "ar" ? ar : 
 // ---------------------------------------------------------------- looks
 
 enum Ink {
-    static let bg = Color(red: 0.027, green: 0.031, blue: 0.043)
+    static let themes: [(String, String, String, Color)] = [("midnight", "منتصف الليل", "Midnight", Color(red: 0.027, green: 0.031, blue: 0.043)), ("black", "أسود كامل", "Pure black", .black), ("slate", "رمادي", "Slate", Color(red: 0.085, green: 0.09, blue: 0.105)), ("navy", "كحلي", "Navy", Color(red: 0.03, green: 0.055, blue: 0.13)), ("plum", "بنفسجي غامق", "Plum", Color(red: 0.08, green: 0.04, blue: 0.11)), ("forest", "أخضر غامق", "Forest", Color(red: 0.025, green: 0.075, blue: 0.06)), ("wine", "عنابي", "Wine", Color(red: 0.1, green: 0.028, blue: 0.045))]
+    static var bg: Color { themes.first { $0.0 == Prefs.shared.theme }?.3 ?? themes[0].3 }
     static let card = Color.white.opacity(0.07)
     static let dim = Color.white.opacity(0.6)
 }

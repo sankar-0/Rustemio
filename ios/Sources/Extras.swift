@@ -110,9 +110,11 @@ struct Source: Identifiable {
     let hash: String
     let size: Double
     let seeds: Int
+    /// What an add-on says of sources that are alike from one episode to the next.
+    let group: String
     var torrent: Bool { url.hasPrefix("torrent:") }
 
-    init?(_ s: J, addon: String) {
+    init?(_ s: J, addon: String, want: Int? = nil) {
         let info = s["infoHash"].s.lowercased()
         if s["url"].s.hasPrefix("http") { url = s["url"].s } else {
             guard Prefs.torrentsOn, info.count == 40, info.allSatisfy(\.isHexDigit) else { return nil }
@@ -121,6 +123,7 @@ struct Source: Identifiable {
         }
         self.addon = addon
         let hints = s["behaviorHints"]
+        group = hints["bingeGroup"].s
         file = hints["filename"].s; hash = hints["videoHash"].s
         headers = hints["proxyHeaders"]["request"].dict.compactMapValues { $0 as? String }
         title = [s["name"].s, s["title"].s.isEmpty ? s["description"].s : s["title"].s].filter { !$0.isEmpty }.joined(separator: "\n")
@@ -133,7 +136,7 @@ struct Source: Identifiable {
         let low = (title + " " + file).lowercased()
         func has(_ w: String...) -> Bool { w.contains { low.contains($0) } }
         res = has("2160", "4k", "uhd") ? 2160 : has("1440") ? 1440 : has("1080") ? 1080 : has("720") ? 720 : has("480", "576", "360") ? 480 : 0
-        let want = Prefs.shared.quality
+        let want = want ?? Prefs.shared.quality
         var v = res == 0 ? 20 : res == want ? 100 : res < want ? 70 - (want - res) / 40 : 45 - (res - want) / 60
         if has("⚡", "[rd+]", "[tb+]", "[pm+]", "[ad+]", "cached") { v += 60 }
         // Made with a camera in a cinema.
@@ -152,7 +155,8 @@ struct Found { var list: [Source] = []; var torrents = 0 }
 
 enum Sources {
     /// Every add-on is asked at once; what arrives is shown at once.
-    @MainActor static func find(_ type: String, _ video: String) -> AsyncStream<Found> {
+    @MainActor static func find(_ type: String, _ video: String, anime: Bool = false) -> AsyncStream<Found> {
+        let want = Prefs.shared.wanted(type, anime: anime)
         let asks = Store.shared.addons.filter { $0.supports("stream", type, video) }
         return AsyncStream { out in
             let t = Task {
@@ -161,7 +165,7 @@ enum Sources {
                     for a in asks {
                         g.addTask {
                             let s = await Net.get(a.link("stream", type, video), timeout: 20)?["streams"].a ?? []
-                            return Found(list: s.compactMap { Source($0, addon: a.name) }, torrents: s.filter { !$0["infoHash"].s.isEmpty && $0["url"].s.isEmpty }.count)
+                            return Found(list: s.compactMap { Source($0, addon: a.name, want: want) }, torrents: s.filter { !$0["infoHash"].s.isEmpty && $0["url"].s.isEmpty }.count)
                         }
                     }
                     for await f in g {
@@ -174,6 +178,21 @@ enum Sources {
             }
             out.onTermination = { _ in t.cancel() }
         }
+    }
+}
+
+/// The source that a title was last watched from.
+enum Same {
+    private static let key = "sameSources"
+    static func keep(_ s: Source, for id: String, want: Int) {
+        var all = UserDefaults.standard.dictionary(forKey: key) as? [String: [String]] ?? [:]
+        if all.count > 300 { all = [:] }
+        all[id] = [s.addon, s.group, s.url, "\(want)"]; UserDefaults.standard.set(all, forKey: key)
+    }
+    /// Another wish for the quality since then begins anew.
+    static func pick(_ l: [Source], for id: String, want: Int) -> Source? {
+        guard let k = (UserDefaults.standard.dictionary(forKey: key) as? [String: [String]])?[id], k.count == 4, k[3] == "\(want)" else { return nil }
+        return l.first { $0.url == k[2] } ?? (k[1].isEmpty ? nil : l.first { $0.addon == k[0] && $0.group == k[1] })
     }
 }
 

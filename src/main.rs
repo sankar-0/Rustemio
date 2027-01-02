@@ -1,6 +1,10 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
-mod about; mod addons; mod ai; mod app; mod ar; mod css; mod design; mod discord; mod env; mod extra; mod fit; mod friends; mod gfx; mod glass; mod icons; mod img; mod index; mod lang; mod links; mod logos; mod mdblist; mod model; mod motion;
-mod avatars; mod mpv; mod pages; mod party; mod player; mod race; mod reader; mod relay; mod search; mod server; mod skip; mod studio; mod subs; mod update; mod views; mod webparty;
+mod about; mod addons; mod ai;
+mod beat; mod app; mod ar; mod css;
+mod cue; mod design; mod discord; mod env; mod extra; mod fit; mod friends; mod gfx; mod glass; mod icons; mod img; mod index;
+mod inside; mod lang; mod links; mod logos; mod mdblist; mod model; mod motion;
+mod avatars; mod mpv; mod pages; mod party; mod player; mod race; mod reader; mod relay; mod said;
+mod search; mod server; mod skip; mod studio; mod subs; mod update; mod views; mod webparty;
 
 use app::*;
 use std::{cell::RefCell, sync::atomic::Ordering, time::{Duration, Instant}};

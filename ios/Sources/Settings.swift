@@ -3,7 +3,7 @@ import SwiftUI
 struct SettingsView: View {
     @EnvironmentObject var prefs: Prefs
     @EnvironmentObject var store: Store
-    private static let langs = ["ara", "eng", "fre", "ger", "spa", "ita", "tur", "jpn", "kor", "hin", "urd", "ind"]
+    private static let langs = ["ara", "eng", "jpn", "kor", "tur", "fre", "ger", "spa", "ita", "hin"]
     var body: some View {
         List {
             Section { NavigationLink { ProfileView() } label: { HStack(spacing: 14) { MyAvatar(size: 58); VStack(alignment: .leading, spacing: 3) { Text(prefs.shownName).font(.title3.weight(.heavy)); Text(L("غيّر الاسم والصورة", "Change name and picture")).font(.caption).foregroundStyle(Ink.dim) } } } }.listRowBackground(Ink.card)
@@ -16,21 +16,32 @@ struct SettingsView: View {
             Section(L("الواجهة", "Interface")) {
                 Picker(L("اللغة", "Language"), selection: $prefs.lang) { Text("العربية").tag("ar"); Text("English").tag("en") }
                 Toggle(L("أسماء وبوسترات عربية", "Arabic names and posters"), isOn: $prefs.arabic)
-                Toggle(L("صفوف الأنمي", "Anime rows"), isOn: $prefs.anime)
+                Picker(L("ثيم التطبيق", "Theme"), selection: $prefs.theme) { ForEach(Ink.themes, id: \.0) { t in Text(L(t.1, t.2)).tag(t.0) } }
                 Toggle(L("المشاهدة المشتركة", "Watch together"), isOn: $prefs.party).onChange(of: prefs.party) { on in if !on { Party.shared.leave() } }
             }.listRowBackground(Ink.card)
+            Section(L("الصفحات", "Pages")) {
+                Toggle(L("صف المنصات", "Services row"), isOn: $prefs.services)
+                Toggle(L("صفوف الأنمي", "Anime rows"), isOn: $prefs.anime)
+                Toggle(L("سلاسل الأفلام", "Film collections"), isOn: $prefs.sets)
+                Toggle(L("طاقم العمل", "Cast"), isOn: $prefs.cast)
+                Toggle(L("أعمال مشابهة", "Similar titles"), isOn: $prefs.similar)
+                Toggle(L("وين ينعرض", "Where to watch"), isOn: $prefs.offers)
+            }.listRowBackground(Ink.card)
             Section(L("التشغيل", "Playback")) {
-                Picker(L("الجودة المفضلة", "Preferred quality"), selection: $prefs.quality) { Text("4K").tag(2160); Text("1080p").tag(1080); Text("720p").tag(720); Text("480p").tag(480) }
+                quality(L("جودة الأفلام", "Quality of films"), $prefs.quality, false)
+                quality(L("جودة المسلسلات", "Quality of series"), $prefs.qualitySeries, true)
+                quality(L("جودة الأنمي والكرتون", "Quality of anime and cartoons"), $prefs.qualityAnime, true)
+                Picker(L("لغة الصوت", "Audio language"), selection: $prefs.audioLang) { Text(L("مثل ما هي في الملف", "As the file has it")).tag(""); ForEach(Self.langs, id: \.self) { Text(Lang.name($0)).tag($0) } }
+                Toggle(L("نفس المصدر اللي تابعت منه", "The source you last watched from"), isOn: $prefs.sameSource)
+                Toggle(L("زر تخطي المقدمة والنهاية", "Skip intro and credits button"), isOn: $prefs.skip)
+                if prefs.skip { Toggle(L("تخطَّ المقدمة تلقائياً", "Skip the intro by itself"), isOn: $prefs.autoSkip) }
+                Toggle(L("املأ الشاشة بالصورة", "Fill the screen"), isOn: $prefs.fill)
                 Toggle(L("اختيار أفضل مصدر تلقائياً", "Pick the best source by itself"), isOn: $prefs.auto)
                 Toggle(L("تشغيل التورنت", "Play torrents"), isOn: $prefs.torrents)
                 if prefs.torrents { Toggle(L("التورنت على بيانات الجوال", "Torrents on mobile data"), isOn: $prefs.cellular) }
                 Toggle(L("الحلقة التالية تلقائياً", "Next episode by itself"), isOn: $prefs.nextEpisode)
             }.listRowBackground(Ink.card)
-            Section(L("الترجمة", "Subtitles")) {
-                Toggle(L("شغّل الترجمة تلقائياً", "Turn on by itself"), isOn: $prefs.subs)
-                Picker(L("لغة الترجمة", "Language"), selection: $prefs.subLang) { ForEach(Self.langs, id: \.self) { Text(Lang.name($0)).tag($0) } }
-                VStack(alignment: .leading) { Text(L("حجم الخط", "Size")); Slider(value: $prefs.subSize, in: 14...36, step: 1) }
-            }.listRowBackground(Ink.card)
+            Section { NavigationLink { SubSettings() } label: { Label(L("الترجمة والذكاء الاصطناعي", "Subtitles and AI"), systemImage: "captions.bubble.fill") } }.listRowBackground(Ink.card)
             Section { NavigationLink { AddonsView() } label: { LabeledContent { Text("\(store.addons.count)") } label: { Label(L("الإضافات", "Add-ons"), systemImage: "puzzlepiece.extension.fill") } } }.listRowBackground(Ink.card)
             Section {} footer: { Text("Rustemio \(Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "") · iOS").frame(maxWidth: .infinity) }
         }
@@ -39,6 +50,7 @@ struct SettingsView: View {
         .scrollContentBackground(.hidden).background(Ink.bg.ignoresSafeArea())
         .navigationTitle(L("الإعدادات", "Settings"))
     }
+    private func quality(_ s: String, _ v: Binding<Int>, _ same: Bool) -> some View { Picker(s, selection: v) { if same { Text(L("مثل الأفلام", "Same as films")).tag(0) }; Text("4K").tag(2160); Text("1080p").tag(1080); Text("720p").tag(720); Text("480p").tag(480) } }
 }
 
 struct SignInView: View {

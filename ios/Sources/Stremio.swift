@@ -16,6 +16,9 @@ struct Item: Identifiable, Hashable, Codable {
     var progress: Double = 0
     var video = ""
 
+    /// Anime and other cartoons.
+    var drawn: Bool { genres.contains { $0 == "Animation" || $0 == "Anime" || $0 == "رسوم متحركة" } }
+
     init(id: String, type: String, name: String) { self.id = id; self.type = type; self.name = name }
     init?(meta m: J, type t: String = "") {
         let id = m["imdb_id"].s.hasPrefix("tt") ? m["imdb_id"].s : m["id"].s

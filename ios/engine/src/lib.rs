@@ -1,15 +1,35 @@
 //! Torrents on the phone. librqbit does the work; the player gets an ordinary address on the phone itself, and what it
-//! asks for is fetched first. Only the phone can reach the server, and only with the word in its address.
+//! asks for is fetched first. Subtitles and what surrounds a title are asked for here too. Only the phone can reach the server, and only with the word in its address.
+// Shared with Rustemio for Windows, which uses more of them than the phone does.
+#[path = "../../../src/ar.rs"] #[allow(dead_code)] mod ar;
+#[path = "../../../src/beat.rs"] mod beat;
+#[path = "../../../src/cue.rs"] #[allow(dead_code)] mod cue;
+#[path = "../../../src/extra.rs"] #[allow(dead_code)] mod extra;
+#[path = "../../../src/index.rs"] #[allow(dead_code)] mod index;
+#[path = "../../../src/inside.rs"] mod inside;
+#[path = "../../../src/logos.rs"] #[allow(dead_code)] mod logos;
+#[path = "../../../src/said.rs"] mod said;
+mod env;
+mod more;
+mod words;
+/// The language that the phone asks in.
+mod lang {
+    use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
+    static EN: AtomicBool = AtomicBool::new(false);
+    pub fn set(en: bool) { EN.store(en, Relaxed) }
+    pub fn en() -> bool { EN.load(Relaxed) }
+}
 use anyhow::{Context, Result, bail};
 use librqbit::{AddTorrent, AddTorrentOptions, AddTorrentResponse, ConnectionOptions, ManagedTorrent, PeerConnectionOptions, Session, SessionOptions, api::TorrentIdOrHash, limits::LimitsConfig};
-use std::{collections::HashMap, io::SeekFrom, num::NonZeroU32, path::{Path, PathBuf}, sync::{Arc, Mutex, OnceLock}, time::Duration};
-use tokio::{io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt}, net::{TcpListener, TcpStream}, runtime::Runtime, sync::{Mutex as Turn, Notify}, time::timeout};
+use std::{collections::HashMap, io::SeekFrom, num::NonZeroU32, path::{Path, PathBuf}, sync::{Arc, Mutex, OnceLock, atomic::{AtomicU64, Ordering::Relaxed}}, time::Duration};
+use tokio::{io::{AsyncReadExt, AsyncSeekExt, AsyncWriteExt}, net::{TcpListener, TcpStream}, runtime::Runtime, sync::{Mutex as Turn, Notify, OnceCell}, time::timeout};
 
 const TRACKERS: &[&str] = &["udp://tracker.opentrackr.org:1337/announce", "udp://open.demonii.com:1337/announce", "udp://open.stealth.si:80/announce", "udp://tracker.torrent.eu.org:451/announce", "udp://exodus.desync.com:6969/announce", "udp://tracker.openbittorrent.com:6969/announce"];
 const VIDEO: &[&str] = &["mkv", "mp4", "avi", "m4v", "mov", "ts", "m2ts", "webm", "wmv", "mpg", "mpeg", "flv"];
 
 type Torrent = Arc<ManagedTorrent>;
-struct Engine { session: Arc<Session>, dir: PathBuf, word: String, wake: Notify, open: Mutex<HashMap<String, Arc<Turn<()>>>>, /* the newest wish, and its number */ want: Mutex<(u64, String)> }
+/// Torrents are only joined once one is opened: subtitles need the server alone.
+struct Engine { session: OnceCell<Arc<Session>>, jobs: AtomicU64, dir: PathBuf, word: String, wake: Notify, open: Mutex<HashMap<String, Arc<Turn<()>>>>, /* the newest wish, and its number */ want: Mutex<(u64, String)> }
 struct Running { _rt: Runtime, base: std::ffi::CString, engine: Arc<Engine> }
 static RUNNING: OnceLock<Option<Running>> = OnceLock::new();
 
@@ -33,27 +53,18 @@ fn start(dir: &Path) -> Result<Running> {
         let mut l: libc::rlimit = std::mem::zeroed();
         if libc::getrlimit(libc::RLIMIT_NOFILE, &mut l) == 0 { l.rlim_cur = l.rlim_max.min(2048); libc::setrlimit(libc::RLIMIT_NOFILE, &l); }
     }
+    env::keep_in(dir);
     // What the last time left behind. Only a folder of our own is ever emptied.
     let dir = dir.join("rustemio-torrents");
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir)?;
     let rt = tokio::runtime::Builder::new_multi_thread().worker_threads(3).enable_all().build()?;
-    let (session, listener) = rt.block_on(async {
-        let o = SessionOptions {
-            peer_limit: Some(90), disable_local_service_discovery: true,
-            connect: Some(ConnectionOptions { peer_opts: Some(PeerConnectionOptions { connect_timeout: Some(Duration::from_secs(4)), read_write_timeout: Some(Duration::from_secs(12)), ..Default::default() }), ..Default::default() }),
-            ratelimits: LimitsConfig { upload_bps: NonZeroU32::new(256 * 1024), download_bps: None },
-            dht: Some(librqbit::DhtSessionConfig { persistence: None, ..Default::default() }),
-            ..Default::default()
-        };
-        let s = Session::new_with_opts(dir.clone(), o).await?;
-        anyhow::Ok((s, TcpListener::bind(("127.0.0.1", 0)).await?))
-    })?;
+    let listener = rt.block_on(TcpListener::bind(("127.0.0.1", 0)))?;
     let port = listener.local_addr()?.port();
     use std::hash::{BuildHasher, RandomState};
     let word = format!("{:016x}{:016x}", RandomState::new().hash_one(port), RandomState::new().hash_one(std::time::SystemTime::now()));
     let base = std::ffi::CString::new(format!("http://127.0.0.1:{port}/{word}"))?;
-    let engine = Arc::new(Engine { session, dir, word, wake: Notify::new(), open: Mutex::default(), want: Mutex::default() });
+    let engine = Arc::new(Engine { session: OnceCell::new(), jobs: AtomicU64::new(1), dir, word, wake: Notify::new(), open: Mutex::default(), want: Mutex::default() });
     rt.spawn(serve(engine.clone(), listener, port));
     Ok(Running { _rt: rt, base, engine })
 }
@@ -103,6 +114,24 @@ async fn answer(e: &Arc<Engine>, mut c: TcpStream) -> Result<()> {
     let (method, target) = (first.next().unwrap_or(""), first.next().unwrap_or(""));
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     let parts: Vec<&str> = path.trim_start_matches('/').split('/').collect();
+    // Questions about subtitles come with a body.
+    if method == "POST" && parts.len() == 2 && parts[0] == e.word {
+        let n: usize = head.lines().find_map(|l| l.split_once(':').filter(|h| h.0.eq_ignore_ascii_case("content-length"))).and_then(|h| h.1.trim().parse().ok()).unwrap_or(0);
+        if n > 1 << 16 { return say(&mut c, "413 Content Too Large", "{}").await }
+        let mut b = vec![0; n];
+        timeout(Duration::from_secs(10), c.read_exact(&mut b)).await??;
+        let j: serde_json::Value = serde_json::from_slice(&b).unwrap_or_default();
+        let r = match parts[1] {
+            "cues" => words::cues(&j).await,
+            "sync" => words::sync(&j).await,
+            "ai" => words::start(&j, e.jobs.fetch_add(1, Relaxed)),
+            "ai-at" => words::at(&j),
+            "ai-stop" => { words::stop(&j); serde_json::json!({}) }
+            "ai-key" => words::key(&j).await,
+            x => match more::ask(x, &j).await { Some(v) => v, None => return say(&mut c, "404 Not Found", "{}").await },
+        };
+        return say(&mut c, "200 OK", &r.to_string()).await;
+    }
     if parts.first() != Some(&e.word.as_str()) || parts.len() < 3 { return say(&mut c, "404 Not Found", "{}").await }
     let hash = parts[2].to_lowercase();
     if hash.len() != 40 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) { return say(&mut c, "400 Bad Request", "{}").await }
@@ -172,7 +201,19 @@ fn file(t: &Torrent, n: usize) -> Result<(String, u64)> {
     t.with_metadata(|m| m.file_infos.get(n).map(|f| (f.relative_filename.to_string_lossy().into_owned(), f.len)))?.context("no such file")
 }
 impl Engine {
-    fn get(&self, hash: &str) -> Option<Torrent> { self.session.get(TorrentIdOrHash::parse(hash).ok()?) }
+    async fn session(&self) -> Result<&Arc<Session>> {
+        self.session.get_or_try_init(|| async {
+            let o = SessionOptions {
+                peer_limit: Some(90), disable_local_service_discovery: true,
+                connect: Some(ConnectionOptions { peer_opts: Some(PeerConnectionOptions { connect_timeout: Some(Duration::from_secs(4)), read_write_timeout: Some(Duration::from_secs(12)), ..Default::default() }), ..Default::default() }),
+                ratelimits: LimitsConfig { upload_bps: NonZeroU32::new(256 * 1024), download_bps: None },
+                dht: Some(librqbit::DhtSessionConfig { persistence: None, ..Default::default() }),
+                ..Default::default()
+            };
+            Session::new_with_opts(self.dir.clone(), o).await
+        }).await
+    }
+    fn get(&self, hash: &str) -> Option<Torrent> { self.session.get()?.get(TorrentIdOrHash::parse(hash).ok()?) }
     /// The player asks for one film at a time: a request that comes late does not undo a newer one.
     async fn wish(&self, turn: u64, hash: &str) -> bool {
         { let mut w = self.want.lock().unwrap(); if turn < w.0 { return false } *w = (turn, hash.into()); }
@@ -181,9 +222,10 @@ impl Engine {
     }
     fn wanted(&self, hash: &str) -> Result<()> { if self.want.lock().unwrap().1 == hash { Ok(()) } else { bail!("something else is wanted by now") } }
     async fn only(&self, hash: &str) {
-        let old: Vec<(usize, String)> = self.session.with_torrents(|all| all.map(|(id, t)| (id, t.info_hash().as_string())).filter(|t| t.1 != hash).collect());
+        let Some(session) = self.session.get() else { return };
+        let old: Vec<(usize, String)> = session.with_torrents(|all| all.map(|(id, t)| (id, t.info_hash().as_string())).filter(|t| t.1 != hash).collect());
         for (id, h) in old {
-            if let Err(x) = self.session.delete(TorrentIdOrHash::Id(id), true).await { eprintln!("engine: {x:#}"); }
+            if let Err(x) = session.delete(TorrentIdOrHash::Id(id), true).await { eprintln!("engine: {x:#}"); }
             let _ = tokio::fs::remove_dir_all(self.dir.join(&h)).await;
         }
     }
@@ -193,6 +235,7 @@ async fn open(e: &Arc<Engine>, hash: &str, want: Option<usize>, more: Vec<String
     // Asked twice at once, the second waits for the first.
     let turn = e.open.lock().unwrap().entry(hash.into()).or_default().clone();
     let _turn = turn.lock().await;
+    let session = e.session().await?;
     let choose = |files: &[(String, u64)]| {
         // The add-on's number counts when it is a film; otherwise the largest one.
         want.filter(|n| files.get(*n).is_some_and(|f| video(&f.0))).or_else(|| files.iter().enumerate().filter(|f| video(&f.1.0)).max_by_key(|f| f.1.1).map(|f| f.0)).context("there is no film in it")
@@ -200,20 +243,20 @@ async fn open(e: &Arc<Engine>, hash: &str, want: Option<usize>, more: Vec<String
     if let Some(t) = e.get(hash) {
         let files = t.with_metadata(|m| m.file_infos.iter().map(|f| (f.relative_filename.to_string_lossy().into_owned(), f.len)).collect::<Vec<_>>())?;
         let n = choose(&files)?;
-        if t.only_files().is_some_and(|o| o != [n]) { e.session.update_only_files(&t, &[n].into_iter().collect()).await?; }
-        if t.is_paused() { e.session.unpause(&t).await?; }
+        if t.only_files().is_some_and(|o| o != [n]) { session.update_only_files(&t, &[n].into_iter().collect()).await?; }
+        if t.is_paused() { session.unpause(&t).await?; }
         return Ok((t, n));
     }
     let trackers: Vec<String> = more.into_iter().filter(|t| ["udp://", "http://", "https://"].iter().any(|p| t.starts_with(p))).take(20).chain(TRACKERS.iter().map(|t| t.to_string())).collect();
     let o = AddTorrentOptions { list_only: true, trackers: Some(trackers.clone()), ..Default::default() };
-    let AddTorrentResponse::ListOnly(l) = timeout(Duration::from_secs(40), e.session.add_torrent(AddTorrent::from_url(format!("magnet:?xt=urn:btih:{hash}")), Some(o))).await.context("nobody has it")?? else { bail!("it did not open") };
+    let AddTorrentResponse::ListOnly(l) = timeout(Duration::from_secs(40), session.add_torrent(AddTorrent::from_url(format!("magnet:?xt=urn:btih:{hash}")), Some(o))).await.context("nobody has it")?? else { bail!("it did not open") };
     e.wanted(hash)?;
     let files = l.info.iter_file_details().map(|f| (f.filename.to_string(), f.len)).collect::<Vec<_>>();
     let n = choose(&files)?;
     let o = AddTorrentOptions { only_files: Some(vec![n]), overwrite: true, output_folder: Some(e.dir.join(hash).to_string_lossy().into_owned()), trackers: Some(trackers), initial_peers: Some(l.seen_peers), ..Default::default() };
-    let t = e.session.add_torrent(AddTorrent::from_bytes(l.torrent_bytes), Some(o)).await?.into_handle().context("it did not start")?;
+    let t = session.add_torrent(AddTorrent::from_bytes(l.torrent_bytes), Some(o)).await?.into_handle().context("it did not start")?;
     timeout(Duration::from_secs(20), t.wait_until_initialized()).await??;
-    if let Err(x) = e.wanted(hash) { let _ = e.session.delete(t.id().into(), true).await; return Err(x) }
+    if let Err(x) = e.wanted(hash) { let _ = session.delete(t.id().into(), true).await; return Err(x) }
     Ok((t, n))
 }
 

@@ -17,6 +17,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
             }
         }
         #endif
+        Look.load()
         return true
     }
     static var turn: UIInterfaceOrientationMask = UIDevice.current.userInterfaceIdiom == .pad ? .all : .portrait
@@ -59,6 +60,7 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
 
 struct Root: View {
     @EnvironmentObject var stage: Stage
+    @EnvironmentObject var prefs: Prefs
     @State private var tab = Root.start
     @State private var path: [Item] = []
     private static var start: Int {
@@ -75,7 +77,7 @@ struct Root: View {
             NavigationStack { LibraryView().goes() }.tabItem { Label(L("مكتبتي", "Library"), systemImage: "books.vertical.fill") }.tag(2)
             NavigationStack {
                 #if DEBUG
-                if UserDefaults.standard.string(forKey: "screen") == "profile" { ProfileView() } else if UserDefaults.standard.string(forKey: "screen") == "party" { PartyView() } else { SettingsView() }
+                if UserDefaults.standard.string(forKey: "screen") == "profile" { ProfileView() } else if UserDefaults.standard.string(forKey: "screen") == "party" { PartyView() } else if UserDefaults.standard.string(forKey: "screen") == "subs" { SubSettings() } else if UserDefaults.standard.string(forKey: "screen") == "service" { ServiceView(i: 0) } else if UserDefaults.standard.string(forKey: "screen") == "around" { ScrollView { AroundView(item: Item(id: "tt0241527", type: "movie", name: "Harry Potter and the Sorcerer's Stone")) } } else { SettingsView() }
                 #else
                 SettingsView()
                 #endif
@@ -106,7 +108,7 @@ extension View {
         }
         if let c = UserDefaults.standard.string(forKey: "room") { Party.shared.start(c == "new" ? nil : c) }
         if let i = item("open") { open(i) }
-        if let i = item("play") { Stage.shared.play = Stage.Play(item: i, video: i.id, label: "") }
+        if let i = item("play") { Stage.shared.play = Stage.Play(item: i, video: UserDefaults.standard.string(forKey: "video") ?? i.id, label: "") }
         if let u = UserDefaults.standard.string(forKey: "film") {
             let i = Item(id: "tt0063350", type: "movie", name: "Night of the Living Dead")
             Stage.shared.play = Stage.Play(item: i, video: i.id, label: "", source: Source(J(["url": u, "name": "Test 1080p"]), addon: "Test"))

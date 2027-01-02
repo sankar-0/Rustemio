@@ -2,7 +2,9 @@ import SwiftUI
 import AVFoundation
 
 struct Track: Identifiable {
-    let id: Int, kind: String, title: String, lang: String, on: Bool, external: Bool
+    let id: Int, kind: String, title: String, lang: String, on: Bool, external: Bool, codec: String, forced: Bool, src: Int
+    /// Pictures of text, which only the video engine can show.
+    var drawn: Bool { ["pgs", "dvd_sub", "dvb_sub", "vobsub", "xsub"].contains { codec.contains($0) } }
     var label: String { lang.isEmpty ? (title.isEmpty ? "#\(id)" : title) : title.isEmpty ? Lang.name(lang) : "\(Lang.name(lang)) · \(title)" }
 }
 
@@ -21,6 +23,27 @@ struct Track: Identifiable {
     @Published var delay = 0.0
     @Published var speed = 1.0
     @Published var source: Source?
+    /// Lines of an add-on's file, or those that the translation has so far.
+    @Published private(set) var lines: [Cue] = []
+    /// What the subtitle inside the film says now, and what it has said.
+    @Published private(set) var raw = ""
+    private var seen: [Cue] = []
+    /// A file that stands in for the lines inside the film, while they are being laid on it.
+    @Published private var stand: (Subtitle, [Cue])?
+    @Published private(set) var fitted = false
+    @Published private(set) var syncing = false
+    /// How the translation is coming along; empty when there is nothing to say.
+    @Published private(set) var aiNote = ""
+    private enum Want { case any, off, ai, file(Subtitle), track }
+    private var want = Want.any
+    private var work: Task<Void, Never>?
+    private var job = 0
+    private var subsDone = false, native: Bool?
+    /// Where the engine can read the film by itself.
+    private var film: String?
+    private var chaptered = Segs(), known = Segs(), leapt = Set<Double>()
+    private var segs: Segs { chaptered.or(known) }
+    private var marking: Task<Void, Never>?
     /// How a torrent is coming along, while there is nothing to see.
     @Published var note = ""
     private var opening: Task<Void, Never>?
@@ -43,11 +66,17 @@ struct Track: Identifiable {
     }
     func begin(_ l: MetalLayer) {
         let p = Prefs.shared
-        mpv.start(l, ["sub-font-size": "\(Int(p.subSize * 2))", "sid": p.subs ? "auto" : "no", "slang": "\(Lang.short(p.subLang)),\(p.subLang)"])
+        mpv.start(l, ["sub-font-size": "\(Int(p.subSize * 2))", "sid": p.subs ? "auto" : "no", "slang": "\(Lang.short(p.subLang)),\(p.subLang)", "alang": p.audioLang.isEmpty ? "" : "\(Lang.short(p.audioLang)),\(p.audioLang)", "panscan": p.fill ? "1" : "0"])
         open()
     }
     private func open() {
         resumed = 0; error = ""; shown = false; waiting = true; at = 0; all = 0; ahead = 0; tried = []; found = Found(); subs = []; sub = ""
+        want = .any; known = Segs(); marking?.cancel()
+        marking = Task {
+            let v = play.video.split(separator: ":")
+            guard Prefs.shared.skip, play.item.type == "series", v.count == 3, let a = Int(v[1]), let b = Int(v[2]) else { return }
+            let s = await Segs.find(String(v[0]), a, b); if !Task.isCancelled { known = s }
+        }
         choosing?.cancel(); own = play.source != nil; starved = false; seeking = false
         // Opened from a room there is only a number: the rest comes from the add-ons.
         if play.item.type == "series", play.episodes.isEmpty {
@@ -65,7 +94,7 @@ struct Track: Identifiable {
         choosing = Task {
             // The wanted quality starts the moment it is found; anything else waits a little for it.
             let begun = Date()
-            for await f in Sources.find(play.item.type, play.video) {
+            for await f in Sources.find(play.item.type, play.video, anime: play.item.drawn) {
                 if Task.isCancelled { return }
                 found = f
                 // In a room the same file as the others have comes first.
@@ -73,6 +102,7 @@ struct Track: Identifiable {
                     if let b = f.list.first(where: s.fits) { start(b); continue }
                     if Date().timeIntervalSince(begun) < 5 { continue }
                 }
+                if !own, tried.isEmpty, Prefs.shared.sameSource, Party.shared.room == nil, let b = Same.pick(f.list, for: play.item.id, want: Prefs.shared.wanted(play.item.type, anime: play.item.drawn)) { start(b); continue }
                 if !own, tried.isEmpty, let b = f.list.first, b.score >= 100 || Date().timeIntervalSince(begun) > 2.5 { start(b) }
             }
             if Task.isCancelled { return }
@@ -94,7 +124,10 @@ struct Track: Identifiable {
         mpv.set("start", place > 5 ? "\(place)" : "none")
         // People who share are slower to answer than a server is.
         mpv.set("network-timeout", s.torrent ? "120" : "20")
-        mpv.set("sub-delay", "0"); delay = 0
+        work?.cancel(); stopAI(); lines = []; raw = ""; seen = []; stand = nil; fitted = false; sub = ""; subs = []; subsDone = false; chaptered = Segs(); leapt = []
+        film = s.torrent || !s.headers.isEmpty ? nil : s.url
+        set(delay: 0)
+        if case .off = want { mpv.set("sid", "no"); sub = "no" } else { mpv.set("sid", Prefs.shared.subs ? "auto" : "no") }
         opening?.cancel(); note = ""
         if s.torrent {
             mpv.run("stop")
@@ -104,7 +137,7 @@ struct Track: Identifiable {
                 do {
                     let r = try await Engine.shared.open(s)
                     if Task.isCancelled { return }
-                    mpv.run("loadfile", r.url, "replace"); mpv.set("pause", "no")
+                    film = r.url; mpv.run("loadfile", r.url, "replace"); mpv.set("pause", "no")
                     while !Task.isCancelled { try? await Task.sleep(nanoseconds: 1_000_000_000) }
                 } catch { if !Task.isCancelled { next(after: (error as? Engine.Trouble)?.text ?? "") } }
             }
@@ -114,7 +147,7 @@ struct Track: Identifiable {
         fetching?.cancel()
         fetching = Task {
             let l = await Subtitles.find(play.item.type, play.video, s)
-            if !Task.isCancelled { subs = l; pickSub() }
+            if !Task.isCancelled { subs = l; subsDone = true; pickSub() }
         }
     }
     private func next(after why: String) {
@@ -126,7 +159,8 @@ struct Track: Identifiable {
         switch n {
         case .number("time-pos", let v):
             at = v; heardAt = Party.now
-            if !shown { shown = true; waiting = false; guardian?.cancel() }
+            if !shown { shown = true; waiting = false; guardian?.cancel(); if let s = source { Same.keep(s, for: play.item.id, want: Prefs.shared.wanted(play.item.type, anime: play.item.drawn)) } }
+            if Prefs.shared.skip, Prefs.shared.autoSkip, Party.shared.room == nil, let s = skip, s.auto, leapt.insert(s.to).inserted { seek(to: s.to) }
             if Date().timeIntervalSince1970 - saved > 30 { keep() }
         case .number("duration", let v): all = v
         case .number("demuxer-cache-time", let v): ahead = v
@@ -136,7 +170,15 @@ struct Track: Identifiable {
             if n == "seeking" { seeking = v } else { starved = v }
             if shown { waiting = starved || seeking }
         case .tracks(let s):
-            tracks = J(data: Data(s.utf8)).a.map { Track(id: $0["id"].i, kind: $0["type"].s, title: $0["title"].s, lang: $0["lang"].s, on: $0["selected"].b, external: $0["external"].b) }
+            tracks = J(data: Data(s.utf8)).a.map { Track(id: $0["id"].i, kind: $0["type"].s, title: $0["title"].s, lang: $0["lang"].s, on: $0["selected"].b, external: $0["external"].b, codec: $0["codec"].s, forced: $0["forced"].b, src: $0["src-id"].exists ? $0["src-id"].i : -1) }
+            let now = tracks.first { $0.kind == "sub" && $0.on }
+            let keep = now.map { $0.drawn || $0.external || (Prefs.shared.ass && $0.codec.contains("ass")) } ?? false
+            if native != keep { native = keep; raw = ""; mpv.set("sub-visibility", keep ? "yes" : "no") }
+            pickSub()
+        case .text(let s):
+            raw = native == true ? "" : s.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !raw.isEmpty, seen.last?.text != raw { let t = place - delay - Prefs.shared.subShift; seen.append(Cue(at: t, end: t + 3, text: raw)); if seen.count > 400 { seen.removeFirst(100) } }
+        case .chapters(let s): chaptered = Segs.chapters(s)
         case .loaded: pickSub()
         case .failed(let s): next(after: L("المصدر ما اشتغل", "The source did not play") + " (\(s))")
         case .ended:
@@ -146,19 +188,122 @@ struct Track: Identifiable {
             if let e = following, Prefs.shared.nextEpisode { go(e) } else { Stage.shared.play = nil }
         }
     }
-    /// The wanted language: inside the film first, and from the add-ons where it is not.
+    // ---------------------------------------------------------------- subtitles
+
+    /// The wanted language: inside the film first, from the add-ons where it is not, and else translated.
     private func pickSub() {
         let p = Prefs.shared
-        guard p.subs, sub.isEmpty, tracks.contains(where: { $0.kind == "video" || $0.kind == "audio" }) else { return }
-        if tracks.contains(where: { $0.kind == "sub" && Lang.same($0.lang, p.subLang) && !$0.external }) { return }
-        if let s = subs.first(where: { Lang.same($0.lang, p.subLang) }) { use(s) }
+        guard sub.isEmpty, tracks.contains(where: { $0.kind == "video" || $0.kind == "audio" }) else { return }
+        // What the user picked holds when the source changes.
+        switch want {
+        case .file(let s): use(s); return
+        case .ai: if canAI || subsDone { useAI() }; return
+        case .off: return
+        case .any, .track: break
+        }
+        guard p.subs else { return }
+        let arabic = p.ai && Lang.short(p.subLang) == "ar"
+        if arabic, p.aiWhen == "always", canAI || !subsDone { if canAI { useAI() }; return }
+        if tracks.contains(where: { $0.kind == "sub" && Lang.same($0.lang, p.subLang) && !$0.external && !$0.forced }) { return }
+        if let s = subs.first(where: { Lang.same($0.lang, p.subLang) }) { use(s) } else if arabic, subsDone, p.aiWhen == "none", canAI { useAI() }
     }
-    func use(_ s: Subtitle) { sub = s.id; mpv.run("sub-add", s.url, "select", s.addon, Lang.short(s.lang)) }
+    /// An add-on's file: read by us, so that it can be moved, searched and dressed.
+    func use(_ s: Subtitle) {
+        work?.cancel(); stopAI(); want = .file(s); sub = s.id; lines = []; raw = ""; stand = nil; fitted = false; seen = []
+        mpv.set("sid", "no")
+        work = Task {
+            syncing = true; defer { if !Task.isCancelled { syncing = false } }
+            let l = Cue.list(await Engine.shared.ask("cues", ["sub": s.url], timeout: 50)?["cues"] ?? J(nil))
+            if Task.isCancelled { return }
+            // A kind that we do not know is left to the video engine.
+            guard !l.isEmpty else { mpv.run("sub-add", s.url, "select", s.addon, Lang.short(s.lang)); return }
+            lines = l; syncing = false
+            await fit(s)
+        }
+    }
+    /// Any subtitle inside the film is said at the right moments; the add-on's is laid on its times.
+    private func fit(_ s: Subtitle) async {
+        guard Prefs.shared.autoSync else { return }
+        for _ in 0..<240 { if shown && at > 1 && film != nil { break }; try? await Task.sleep(nanoseconds: 500_000_000); if Task.isCancelled { return } }
+        guard let film, tracks.contains(where: { $0.kind == "sub" && !$0.external }) else { return }
+        let j = await Engine.shared.ask("sync", ["film": film, "sub": s.url], timeout: 90)
+        // Whoever has moved it by hand meanwhile keeps what they set.
+        guard !Task.isCancelled, sub == s.id, delay == 0, let j, j["cues"].exists else { return }
+        lines = Cue.list(j["cues"]); fitted = true
+    }
+    private var english: Track? {
+        func part(_ t: Track) -> Int { let n = t.title.lowercased(); return t.forced || ["forced", "sign", "song"].contains { n.contains($0) } ? 2 : n.contains("sdh") ? 1 : 0 }
+        return tracks.filter { $0.kind == "sub" && !$0.external && !$0.drawn && Lang.same($0.lang, "eng") }.min { part($0) < part($1) }
+    }
+    var canAI: Bool { english != nil && film != nil || subs.contains { Lang.same($0.lang, "eng") } }
+    func useAI() {
+        work?.cancel(); stopAI(); want = .ai; sub = "ai"; lines = []; raw = ""; stand = nil; fitted = false; seen = []
+        mpv.set("sid", "no")
+        aiNote = L("الترجمة تتجهز…", "Translating…")
+        work = Task {
+            // Both the film's own lines and a file from the add-ons, for when those cannot be read.
+            for _ in 0..<60 { if canAI && (subsDone || english != nil && film != nil) { break }; try? await Task.sleep(nanoseconds: 300_000_000); if Task.isCancelled { return } }
+            var ask: [String: Any] = ["title": play.item.name, "t": place, "key": Keychain.read("gemini") ?? "", "sub": subs.first { Lang.same($0.lang, "eng") }?.url ?? "", "film": film ?? ""]
+            if let e = english, let n = tracks.filter({ $0.kind == "sub" && !$0.external }).firstIndex(where: { $0.id == e.id }) { ask["nth"] = n; ask["src"] = e.src }
+            guard let n = await Engine.shared.ask("ai", ask)?["job"].i, n > 0 else { if !Task.isCancelled { aiNote = L("الترجمة ما اشتغلت", "The translation did not start") }; return }
+            if Task.isCancelled { return }
+            job = n
+            var badKey = false
+            while !Task.isCancelled {
+                let t = place - delay - Prefs.shared.subShift
+                if let j = await Engine.shared.ask("ai-at", ["job": n, "t": t, "loaded": ahead], timeout: 10), !Task.isCancelled {
+                    if j["over"].b { return }
+                    let l = Cue.list(j["cues"]); if l != lines { lines = l }
+                    badKey = badKey || j["badKey"].b
+                    if j["from"].s == "none" { aiNote = L("ما لقينا ترجمة إنجليزية نترجم منها", "There is no English subtitle to translate") }
+                    else if j["fails"].i > 2 { aiNote = L("خدمة الترجمة ما ترد الآن، نحاول…", "The translation service does not answer, trying…") }
+                    else if badKey { aiNote = L("مفتاح Gemini غير صحيح، نستخدم الترجمة العادية", "The Gemini key is wrong; using the plain translation") }
+                    else { aiNote = l.isEmpty && at < 1 ? L("الترجمة تتجهز…", "Translating…") : "" }
+                }
+                try? await Task.sleep(nanoseconds: 900_000_000)
+            }
+        }
+    }
+    private func stopAI() { aiNote = ""; if job > 0 { let n = job; job = 0; Task { _ = await Engine.shared.ask("ai-stop", ["job": n], timeout: 5) } } }
+    /// What is to be read on the screen at this moment.
+    func words() -> String {
+        guard shown else { return "" }
+        let t = place - delay - Prefs.shared.subShift
+        let s = lines.isEmpty ? (sub == "own" || sub.isEmpty ? raw : "") : lines.filter { $0.at <= t && t < $0.end }.map(\.text).joined(separator: "\n")
+        return Prefs.shared.quietNotes ? Cue.spoken(s) : s
+    }
+    /// Lines to pick from. Those inside the film are only known once they have passed, so a file in the same language stands in.
+    var syncLines: [Cue] { !lines.isEmpty ? lines : stand?.1 ?? seen }
+    func readLines() {
+        guard lines.isEmpty, stand == nil, !syncing, let t = tracks.first(where: { $0.kind == "sub" && $0.on }) else { return }
+        let files = subs.filter { Lang.same($0.lang, t.lang) }.prefix(3)
+        syncing = true
+        Task {
+            defer { syncing = false }
+            for f in files { let l = Cue.list(await Engine.shared.ask("cues", ["sub": f.url], timeout: 50)?["cues"] ?? J(nil)); if !l.isEmpty { if lines.isEmpty { stand = (f, l) }; return } }
+        }
+    }
+    /// "This line was said at that moment."
+    func lay(_ c: Cue, on t: Double) {
+        if lines.isEmpty, let (f, l) = stand { work?.cancel(); stopAI(); mpv.set("sid", "no"); want = .file(f); sub = f.id; lines = l; raw = ""; stand = nil }
+        set(delay: t - c.at - Prefs.shared.subShift)
+    }
     func use(track t: Track?, kind: String) {
-        if kind == "sub" { sub = t == nil ? "no" : "own" }
+        if kind == "sub" { work?.cancel(); stopAI(); lines = []; raw = ""; stand = nil; fitted = false; want = t == nil ? .off : .track; sub = t == nil ? "no" : "own" }
         mpv.set(kind == "sub" ? "sid" : "aid", t.map { "\($0.id)" } ?? "no")
     }
-    func shift(_ d: Double) { delay = ((delay + d) * 10).rounded() / 10; mpv.set("sub-delay", "\(delay)") }
+    func shift(_ d: Double) { set(delay: delay + d) }
+    func set(delay d: Double) { delay = (d * 100).rounded() / 100; mpv.set("sub-delay", "\(delay + Prefs.shared.subShift)") }
+    func fill() { let on = !Prefs.shared.fill; Prefs.shared.fill = on; mpv.set("panscan", on ? "1" : "0") }
+    /// The button of this moment: what it says, and where it leads.
+    var skip: (label: String, to: Double, auto: Bool)? {
+        guard shown, Prefs.shared.skip else { return nil }
+        if let r = segs.recap, r.contains(at), r.upperBound - at > 1.5 { return (L("تخطَّ الملخص", "Skip recap"), r.upperBound, true) }
+        if let r = segs.intro, r.contains(at), r.upperBound - at > 1.5 { return (L("تخطَّ المقدمة", "Skip intro"), r.upperBound, true) }
+        return nil
+    }
+    /// The credits are running and there is an episode after this one.
+    var ending: Bool { Prefs.shared.skip && shown && all > 300 && following != nil && at >= min(segs.outro ?? .infinity, all - 35) }
     func pace(_ v: Double) { guard Party.shared.change({ $0.speed = v }) else { return }; speed = v; mpv.set("speed", "\(v)") }
     func toggle() { if Party.shared.pause() { return }; mpv.set("pause", paused ? "no" : "yes") }
     func seek(to t: Double) { if Party.shared.change({ $0.pos = t }) { leap(to: t) } }
@@ -179,7 +324,7 @@ struct Track: Identifiable {
         saved = Date().timeIntervalSince1970
         if shown { Store.shared.watched(play.item, video: play.video, at: t ?? at, of: all, next: following?.id) }
     }
-    func close() { keep(); if Party.shared.player === self { Party.shared.player = nil }; choosing?.cancel(); guardian?.cancel(); fetching?.cancel(); opening?.cancel(); mpv.close(); Engine.shared.close(); UIApplication.shared.isIdleTimerDisabled = false }
+    func close() { keep(); work?.cancel(); stopAI(); marking?.cancel(); if Party.shared.player === self { Party.shared.player = nil }; choosing?.cancel(); guardian?.cancel(); fetching?.cancel(); opening?.cancel(); mpv.close(); Engine.shared.close(); UIApplication.shared.isIdleTimerDisabled = false }
 }
 
 private struct Surface: UIViewRepresentable {
@@ -218,6 +363,8 @@ struct PlayerView: View {
     @State private var flash = 0
     @State private var sources = false
     @State private var room = false
+    @State private var sync = false
+    @State private var look = false
     @ObservedObject private var party = Party.shared
     private let clock = Timer.publish(every: 0.5, on: .main, in: .common).autoconnect()
     init(play: Stage.Play) { _m = StateObject(wrappedValue: PlayerModel(play)) }
@@ -227,6 +374,7 @@ struct PlayerView: View {
             ZStack {
                 Color.black
                 Surface(model: m)
+                SubLayer(m: m, tall: min(g.size.width, g.size.height), raised: bars)
                 Color.clear.contentShape(Rectangle())
                     .onTapGesture(count: 2) { p in
                         // The right side is always onwards, as the film itself runs.
@@ -240,7 +388,9 @@ struct PlayerView: View {
                 }
                 if !m.error.isEmpty { trouble } else if m.waiting { VStack(spacing: 14) { ProgressView().controlSize(.large).tint(.white); if !m.note.isEmpty { Text(m.note).font(.subheadline.weight(.semibold)).monospacedDigit().padding(.horizontal, 14).padding(.vertical, 8).glass(Capsule()) } }.allowsHitTesting(false) }
                 if let w = waits { w }
+                if !m.aiNote.isEmpty, m.shown, m.error.isEmpty { VStack { Text(m.aiNote).font(.caption.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 8).glass(Capsule()); Spacer() }.padding(.top, 84).allowsHitTesting(false) }
                 if bars || !m.error.isEmpty { controls.transition(.opacity) }
+                if m.error.isEmpty { onward }
             }
         }
         .ignoresSafeArea()
@@ -248,18 +398,28 @@ struct PlayerView: View {
         .overlay(alignment: .bottomLeading) { said }
         .environment(\.layoutDirection, .leftToRight)
         .statusBarHidden().persistentSystemOverlays(.hidden)
+        #if DEBUG
+        .task {
+            guard let s = UserDefaults.standard.string(forKey: "sheet") else { return }
+            try? await Task.sleep(nanoseconds: 16_000_000_000)
+            if s == "sync" { sync = true } else { look = true }
+        }
+        #endif
         .onAppear {
             try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .moviePlayback); try? AVAudioSession.sharedInstance().setActive(true)
             AppDelegate.orient(.landscape)
         }
         .onDisappear { m.close(); AppDelegate.orient(.portrait); try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation) }
-        .onReceive(clock) { _ in if bars, m.shown, !m.paused, drag == nil, !sources, !room, Date().timeIntervalSince(touched) > 4 { withAnimation(.easeIn(duration: 0.3)) { bars = false } } }
+        .onReceive(clock) { _ in if bars, m.shown, !m.paused, drag == nil, !sources, !room, !sync, !look, Date().timeIntervalSince(touched) > 4 { withAnimation(.easeIn(duration: 0.3)) { bars = false } } }
         .onChange(of: phase) { p in
             // There is nothing to draw on behind other apps.
             if p == .background { m.keep(); m.mpv.set("pause", "yes"); m.mpv.set("vid", "no") } else if p == .active { m.mpv.set("vid", "auto") }
         }
         .sheet(isPresented: $room, onDismiss: { party.read() }) { NavigationStack { PartyView().toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("إغلاق", "Close")) { room = false } } } }.environment(\.layoutDirection, prefs.lang == "ar" ? .rightToLeft : .leftToRight) }
-        .sheet(isPresented: $sources) { SourcesSheet(type: m.play.item.type, video: m.play.video) { m.choose($0) }.environment(\.layoutDirection, prefs.lang == "ar" ? .rightToLeft : .leftToRight) }
+        .sheet(isPresented: $sync) { SyncSheet(m: m).environment(\.layoutDirection, prefs.lang == "ar" ? .rightToLeft : .leftToRight) }
+        .sheet(isPresented: $look, onDismiss: { m.set(delay: m.delay) }) { NavigationStack { SubSettings().toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("إغلاق", "Close")) { look = false } } } }.environment(\.layoutDirection, prefs.lang == "ar" ? .rightToLeft : .leftToRight) }
+        .simultaneousGesture(MagnificationGesture().onEnded { v in if (v > 1.15) != prefs.fill, v > 1.15 || v < 0.87 { m.fill() } })
+        .sheet(isPresented: $sources) { SourcesSheet(type: m.play.item.type, video: m.play.video, anime: m.play.item.drawn) { m.choose($0) }.environment(\.layoutDirection, prefs.lang == "ar" ? .rightToLeft : .leftToRight) }
     }
     /// Who the room waits for.
     private var waits: AnyView? {
@@ -272,6 +432,13 @@ struct PlayerView: View {
     /// The last words of the others, for a few seconds.
     @ViewBuilder private var said: some View {
         if let r = party.room, let c = r.chat.last, c.by != r.me, Party.now - c.at < 8 { Text(c.name + ": " + c.text).font(.subheadline.weight(.semibold)).lineLimit(3).padding(.horizontal, 16).padding(.vertical, 10).glass(RoundedRectangle(cornerRadius: 18)).padding(.leading, 54).padding(.bottom, 84).allowsHitTesting(false) }
+    }
+    /// Over the intro, and on to the next episode.
+    @ViewBuilder private var onward: some View {
+        if let s = m.skip { pill(s.label, "forward.fill") { m.seek(to: s.to) } } else if m.ending, let e = m.following { pill(L("الحلقة التالية", "Next episode"), "forward.end.fill") { m.go(e) } }
+    }
+    private func pill(_ s: String, _ i: String, _ go: @escaping () -> Void) -> some View {
+        VStack { Spacer(); HStack { Spacer(); Button(action: go) { Label(s, systemImage: i).font(.headline).foregroundStyle(.white).padding(.horizontal, 20).padding(.vertical, 13).glass(Capsule()) } } }.padding(.trailing, 56).padding(.bottom, 84)
     }
     private var trouble: some View {
         VStack(spacing: 16) {
@@ -296,6 +463,7 @@ struct PlayerView: View {
                 Spacer()
                 if prefs.party { icon("person.2.fill", L("نتابع سوا", "Watch together")) { room = true }.overlay(alignment: .topTrailing) { if let n = party.room?.unread, n > 0 { Text("\(n)").font(.caption2.bold()).padding(5).background(.red, in: Circle()) } } }
                 subMenu; audioMenu; speedMenu
+                icon(prefs.fill ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", L("ملء الشاشة", "Fill the screen")) { m.fill() }
                 icon("list.bullet", L("المصادر", "Sources")) { sources = true }
             }
             Spacer()
@@ -331,7 +499,8 @@ struct PlayerView: View {
     }
     private var subMenu: some View {
         Menu {
-            Button { m.use(track: nil, kind: "sub") } label: { Label(L("بدون ترجمة", "Off"), systemImage: m.tracks.contains { $0.kind == "sub" && $0.on } ? "" : "checkmark") }
+            Button { m.use(track: nil, kind: "sub") } label: { Label(L("بدون ترجمة", "Off"), systemImage: m.sub == "no" ? "checkmark" : "") }
+            if prefs.ai { Button { m.useAI() } label: { Label(L("عربي بالذكاء الاصطناعي", "Arabic by AI"), systemImage: m.sub == "ai" ? "checkmark" : "sparkles") }.disabled(!m.canAI) }
             let inside = m.tracks.filter { $0.kind == "sub" && !$0.external }
             if !inside.isEmpty { Menu(L("داخل الفيلم", "In the film")) { ForEach(inside) { t in Button { m.use(track: t, kind: "sub") } label: { Label(t.label, systemImage: t.on ? "checkmark" : "") } } } }
             ForEach(langs, id: \.self) { l in
@@ -342,11 +511,12 @@ struct PlayerView: View {
                 }
             }
             Menu(L("المزامنة", "Timing") + String(format: " %+.1f", m.delay)) {
-                Button(L("أخّرها نص ثانية", "Half a second later")) { m.shift(0.5) }
-                Button(L("قدّمها نص ثانية", "Half a second sooner")) { m.shift(-0.5) }
-                Button(L("أخّرها 0.1", "0.1 later")) { m.shift(0.1) }
-                Button(L("قدّمها 0.1", "0.1 sooner")) { m.shift(-0.1) }
+                Button(L("أأخر شوي", "A little later")) { m.shift(0.1) }
+                Button(L("أبكر شوي", "A little sooner")) { m.shift(-0.1) }
+                Button(L("تصفير", "Reset")) { m.set(delay: 0) }
             }
+            Button { sync = true } label: { Label(L("المزامنة بالكلمات", "Sync by words"), systemImage: "text.magnifyingglass") }
+            Button { look = true } label: { Label(L("شكل الترجمة وإعداداتها", "Look and settings"), systemImage: "textformat.size") }
         } label: { face("captions.bubble.fill") }.accessibilityLabel(L("الترجمة", "Subtitles"))
     }
     /// The user's language, English, and then the others.
