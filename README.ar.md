@@ -36,7 +36,7 @@
 الزر النصف دائري على يمين الشاشة (أو حرف E) يفتح المواسم والحلقات، والضغط على حلقة ينقلك لها مباشرة.
 
 ## أندرويد: الجوال والتلفزيون
-ملف واحد للاثنين: [Rustemio.apk](https://github.com/sankar-0/Rustemio/releases/latest/download/Rustemio.apk)، لأندرويد 7 وفوق. في التلفزيون اكتب الرابط في تطبيق Downloader، وفي الجوال افتحه واسمح للمتصفح يثبّت. للتحديث ثبّت الملف الجديد فوق القديم.
+ملف واحد للاثنين: [Rustemio.apk](https://github.com/sankar-0/Rustemio/releases/latest/download/Rustemio.apk)، لأندرويد 7 وفوق. في التلفزيون اكتب الكود **1652546** في تطبيق Downloader، وفي الجوال افتح الرابط (أو [aftv.news/1652546](https://aftv.news/1652546)) واسمح للمتصفح يثبّت. للتحديث ثبّت الملف الجديد فوق القديم.
 
 كل إصدار لازم يكون معه `dist/Rustemio.apk` عشان الرابط يبقى شغال: `node tools/release.js dist/Rustemio.apk`. التوقيع بـ `node tools/apk-sign.js` من مفتاح محفوظ برّا المستودع، وبدونه ما يتحدث التطبيق عند أحد.
 

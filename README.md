@@ -101,7 +101,7 @@ The installer is not code signed, so Windows may warn about an unknown publisher
 
 ### Phones and televisions with Android
 
-One file for both: [**Rustemio.apk**](https://github.com/sankar-0/Rustemio/releases/latest/download/Rustemio.apk), for Android 7 or later. On a television, enter that link in the Downloader app; on a phone, open it and allow the browser to install apps. It plays torrents and direct links by itself, follows the remote, and joins the same watch parties. To update, install the newest file over the old one.
+One file for both: [**Rustemio.apk**](https://github.com/sankar-0/Rustemio/releases/latest/download/Rustemio.apk), for Android 7 or later. On a television, enter the code **1652546** in the Downloader app; on a phone, open the link (or [aftv.news/1652546](https://aftv.news/1652546)) and allow the browser to install apps. It plays torrents and direct links by itself, follows the remote, and joins the same watch parties. To update, install the newest file over the old one.
 
 ## Shortcuts
 
