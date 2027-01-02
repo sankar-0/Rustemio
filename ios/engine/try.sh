@@ -9,7 +9,7 @@ B=$(cat "$D/address"); [ -n "$B" ] || { echo "it did not start"; exit 1; }
 t() { curl -s -m 90 -w ' [%{http_code}, %{time_total} s]\n' "$@"; }
 t "$B/open/$H?turn=1&file="; F=$(curl -s "$B/open/$H?turn=1" | grep -oE '"file":[0-9]+' | grep -oE '[0-9]+')
 t -o "$D/a" -r 0-3000000 "$B/play/$H/$F"; t -o "$D/b" -r 90000000-91000000 "$B/play/$H/$F"
-t "$B/stats/$H"; file "$D/a"; ls -l "$D/a" "$D/b"; A=$(stat -f %z "$D/a" 2> /dev/null || stat -c %s "$D/a"); C=$(stat -f %z "$D/b" 2> /dev/null || stat -c %s "$D/b")
+t "$B/stats/$H"; file "$D/a"; ls -l "$D/a" "$D/b"; A=$(wc -c < "$D/a"); C=$(wc -c < "$D/b")
 t "${B%/*}/wrong/stats/$H"; t "$B/only/0000000000000000000000000000000000000000?turn=3"; t "$B/open/$H?turn=2"; t "$B/play/$H/$F"
 echo "left behind:"; ls "$D/rustemio-torrents"; kill $E
 [ "$A" = 3000001 ] && [ "$C" = 1000001 ]

@@ -41,7 +41,7 @@ import Network
         guard let b = await address() else { return "" }
         let j = await Net.get("\(b)/stats/\(PartyShare.hash(in: s))", timeout: 3, fresh: true) ?? J(nil)
         if j["state"].s == "looking" { return L("ندوّر أحد عنده الفيلم…", "Looking for people who have it…") }
-        return String(j["peers"].i) + L(" متصل", " connected") + "  ·  " + String(format: "%.1f MB/s", j["speed"].d)
+        return String(j["peers"].i) + L(" متصل", " connected") + "  ·  " + "\u{2066}" + String(format: "%.1f MB/s", j["speed"].d) + "\u{2069}"
     }
     func close() {
         turn += 1
