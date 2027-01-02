@@ -151,9 +151,10 @@ struct SyncSheet: View {
                 .searchable(text: $text, placement: .navigationBarDrawer(displayMode: .always), prompt: L("كلمة من الجملة، مثل: شكرا", "A word of the line, like: thanks"))
                 .onAppear { heard(); m.readLines(); show(go) }
                 .onChange(of: all.count) { _ in show(go) }
+                .onChange(of: mark) { _ in show(go) }
             }
             .navigationTitle(L("المزامنة بالكلمات", "Sync by words")).navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("إغلاق", "Close")) { dismiss() } } }
+            .toolbar { ToolbarItem(placement: .cancellationAction) { Button(L("إغلاق", "Close")) { dismiss() } }; ToolbarItem(placement: .primaryAction) { Button { heard() } label: { Label(L("سمعتها الآن", "I just heard it"), systemImage: "ear.fill").labelStyle(.titleAndIcon) } } }
         }
         .onDisappear { if held, m.paused { m.toggle() } }
     }
