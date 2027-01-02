@@ -1,4 +1,4 @@
-// Publishes dist/RustemioSetup.exe as a GitHub release: node tools/release.js [--dry]
+// Publishes dist/RustemioSetup.exe as a GitHub release: node tools/release.js [--dry] [more files…]
 // The version comes from Cargo.toml ("0.3.0-beta.1" is a beta), the notes from releases/<version>.md, the place from assets/update-repo.txt.
 // Uses the GitHub sign-in that git keeps on this PC; the token is never printed or written down.
 const fs = require('fs'), path = require('path'), crypto = require('crypto'), { execFileSync } = require('child_process');
@@ -14,6 +14,9 @@ for (const s of [ver, repo]) if (!exe.includes(s)) die(`dist/rustemio.exe does n
 if (fs.statSync(file).mtimeMs < fs.statSync('dist/rustemio.exe').mtimeMs) die('the installer is older than the app: run build.ps1 again');
 if (!body.includes('\n---\n')) die('the notes need English, a line of ---, then Arabic');
 console.log(`${repo}  v${ver}${ver.includes('-') ? '  (beta)' : ''}  ${(data.length / 1e6).toFixed(1)} MB  sha256 ${sha}`);
+// Other files that go beside the installer, such as the one for the iPhone.
+const more = process.argv.slice(2).filter(a => a !== '--dry').map(f => ({ name: path.basename(f), data: fs.readFileSync(f) })).map(f => ({ ...f, sha: crypto.createHash('sha256').update(f.data).digest('hex') }));
+for (const f of more) console.log(`and ${f.name}  ${(f.data.length / 1e6).toFixed(1)} MB  sha256 ${f.sha}`);
 if (process.argv.includes('--dry')) process.exit(0);
 const cred = execFileSync('git', ['credential', 'fill'], { input: `protocol=https\nhost=github.com\nusername=${repo.split('/')[0]}\n\n`, env: { ...process.env, GIT_TERMINAL_PROMPT: '0', GCM_INTERACTIVE: '0' }, stdio: ['pipe', 'pipe', 'ignore'] }).toString();
 const token = (/^password=(.+)$/m.exec(cred) || die('not signed in to GitHub'))[1].trim();
@@ -31,6 +34,10 @@ const call = async (method, url, json, raw) => {
   if (!rel) die('the release could not be created');
   const up = await call('POST', `https://uploads.github.com/repos/${repo}/releases/${rel.id}/assets?name=RustemioSetup.exe`, null, data);
   if (!up || up.digest !== `sha256:${sha}`) die(`the uploaded file does not match; the draft ${rel.html_url} was left unpublished`);
+  for (const f of more) {
+    const u = await call('POST', `https://uploads.github.com/repos/${repo}/releases/${rel.id}/assets?name=${encodeURIComponent(f.name)}`, null, f.data);
+    if (!u || u.digest !== `sha256:${f.sha}`) die(`${f.name} does not match; the draft ${rel.html_url} was left unpublished`);
+  }
   const done = await call('PATCH', `${api}/releases/${rel.id}`, { draft: false });
   console.log('published', done.html_url);
 })();
