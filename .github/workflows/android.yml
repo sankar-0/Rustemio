@@ -58,7 +58,8 @@ jobs:
       - run: node tools/ios-avatars.js && mkdir -p android/app/src/main/assets && cp ios/Resources/avatars.json android/app/src/main/assets/
       # Thmanyah is only put in on the computer that the file is sent from; another Arabic font shows in the pictures that the place is right.
       - if: matrix.kind == 'probe'
-        run: (sudo apt-get update -q && sudo apt-get install -yq fonts-hosny-amiri) > /dev/null; mkdir -p android/app/src/main/assets/fonts; A=$(fc-list | grep -i 'Amiri-Bold.ttf' | cut -d: -f1 | head -1); echo "font $A"; for w in medium bold black; do cp "$A" android/app/src/main/assets/fonts/$w.otf; done
+        run: |
+          (sudo apt-get update -q && sudo apt-get install -yq fonts-hosny-amiri) > /dev/null; mkdir -p android/app/src/main/assets/fonts; A=$(fc-list | grep -i 'Amiri-Bold.ttf' | cut -d: -f1 | head -1); echo "font $A"; for w in medium bold black; do cp "$A" android/app/src/main/assets/fonts/$w.otf; done
       - run: cd android && gradle -q :app:assembleRelease ${{ matrix.kind == 'probe' && '-Pprobe' || '' }}
       - run: |
           cd android/app/build/outputs/apk/release && ls -la
