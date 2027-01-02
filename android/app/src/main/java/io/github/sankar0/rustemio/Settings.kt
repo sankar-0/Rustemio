@@ -24,7 +24,7 @@ import kotlinx.coroutines.launch
 private val voices = listOf("ara", "eng", "jpn", "kor", "tur", "fre", "ger", "spa", "ita", "hin")
 @Composable fun SettingsView() {
     fun q(same: Boolean) = (if (same) listOf(0 to L("مثل الأفلام", "Same as films")) else emptyList()) + listOf(2160 to "4K", 1080 to "1080p", 720 to "720p", 480 to "480p")
-    Sheet(L("الإعدادات", "Settings")) {
+    Sheet(L("الإعدادات", "Settings"), about = L("حسابك، والواجهة، والتشغيل، والترجمة", "Your account, the interface, playback and subtitles")) {
         item {
             val s = RoundedCornerShape(22.dp)
             Row(Modifier.fillMaxWidth().press(s, "me", true, 1.012f) { Nav.go { ProfileView() } }.clip(s).background(Ink.card).padding(14.dp), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) { MyAvatar(58.dp); Column { T(Prefs.shownName, 20, 800, lines = 1); T(L("غيّر الاسم والصورة", "Change name and picture"), 13, color = Ink.dim) } }
@@ -89,7 +89,7 @@ private val voices = listOf("ara", "eng", "jpn", "kor", "tur", "fre", "ger", "sp
 @Composable fun AddonsView() {
     var link by remember { mutableStateOf("") }; var busy by remember { mutableStateOf(false) }; var bad by remember { mutableStateOf(false) }; var ask by remember { mutableStateOf<Addon?>(null) }
     fun go() { if (link.isNotBlank() && !busy) Ui.launch { busy = true; bad = !Store.install(link); if (!bad) link = ""; busy = false } }
-    Sheet(L("الإضافات", "Add-ons")) {
+    Sheet(L("الإضافات", "Add-ons"), about = L("منها تجي المصادر والقوائم. اللي في حسابك تجي لحالها.", "Sources and lists come from these. Those of your account come by themselves.")) {
         item { Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Field(link, "https://…/manifest.json", key = "link", first = true, ltr = true, kind = KeyboardType.Uri, after = ::go) { link = it; bad = false }
             if (bad) T(L("الرابط ما هو رابط إضافة", "That is not an add-on"), 14, color = Ink.red)

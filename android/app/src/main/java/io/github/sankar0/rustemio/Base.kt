@@ -13,6 +13,9 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.Font
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import coil3.ImageLoader
 import coil3.SingletonImageLoader
 import coil3.disk.DiskCache
@@ -213,4 +216,12 @@ object Ink {
     val card = Color.White.copy(alpha = 0.07f)
     val dim = Color.White.copy(alpha = 0.62f)
     val red = Color(0xFFFF6B6B)
+    /** Thmanyah, in which Arabic is written. It is put into the app after it is built; without it the device's own stands in. */
+    val thmanyah: FontFamily? by lazy {
+        try {
+            app.assets.open("fonts/bold.otf").close()
+            FontFamily(Font("fonts/medium.otf", app.assets, FontWeight.Medium), Font("fonts/bold.otf", app.assets, FontWeight.Bold), Font("fonts/black.otf", app.assets, FontWeight.Black))
+        } catch (_: IOException) { null }
+    }
+    val face: FontFamily get() = (if (Prefs.lang == "ar") thmanyah else null) ?: FontFamily.Default
 }

@@ -10,6 +10,7 @@ crate-type = ["cdylib"]
 [dependencies]
 engine = { path = "../../ios/engine" }
 jni = "0.22"
+libc = "0.2"
 rustls-platform-verifier = "0.7"
 
 [profile.release]

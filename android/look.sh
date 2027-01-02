@@ -13,7 +13,7 @@ shot() { # name, seconds, extras
 }
 if [ "$1" = pages ]; then
   shot home 45 --es lang ar
-  if [ $TV ]; then key DPAD_DOWN DPAD_DOWN DPAD_LEFT DPAD_LEFT; sleep 4; snap home-down; key DPAD_DOWN DPAD_DOWN DPAD_DOWN; sleep 4; snap home-far; key DPAD_CENTER; sleep 9; snap opened; key BACK; sleep 3; snap back; fi
+  if [ $TV ]; then key DPAD_DOWN DPAD_LEFT DPAD_LEFT; sleep 4; snap home-down; key DPAD_DOWN DPAD_DOWN; sleep 3; snap home-services; key DPAD_DOWN DPAD_DOWN DPAD_DOWN; sleep 4; snap home-far; key DPAD_CENTER; sleep 9; snap opened; key BACK; sleep 3; snap back; key BACK; sleep 2; snap home-top; key DPAD_RIGHT; sleep 1; snap rail; fi
   shot home-en 12 --es lang en
   shot film 16 --es lang ar --es open movie/tt0063350
   shot series 18 --es lang ar --es open series/tt2560140
@@ -44,7 +44,7 @@ else
   shot film 30 --es lang en --es film $B
   # Free films of the Blender Foundation, as torrents.
   shot torrent-start 6 --es lang ar --es film 08ada5a7a6183aae1e09d831df6748d566095a10
-  sleep 50; snap torrent
+  sleep 50; snap torrent; adb logcat -d | grep -E " rustemio *:" | tail -12
   adb shell dumpsys meminfo $ID | grep -E "TOTAL|Native Heap|Java Heap" | head -5
   kill $SERVER
 fi

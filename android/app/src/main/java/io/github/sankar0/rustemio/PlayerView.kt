@@ -110,7 +110,7 @@ private enum class Open { NONE, SUBS, AUDIO, SPEED, SOURCES, PARTY, SYNC, LOOK }
             val pw = if (wide) h * m.shape else w; val ph = if (wide) h else w / m.shape
             AndroidView({ c -> SurfaceView(c).also { m.show(it) } }, Modifier.align(Alignment.Center).requiredSize(pw, ph))
             if (m.pictures.isNotEmpty()) AndroidView({ c -> SubtitleView(c) }, Modifier.align(Alignment.Center).requiredSize(pw, ph)) { it.setCues(m.pictures) }
-            Words(m, tall, if (bars) 92.dp else 0.dp, Modifier.align(Alignment.BottomCenter))
+            Words(m, tall, if (bars) (if (TV) 224.dp else 92.dp) else 0.dp, Modifier.align(Alignment.BottomCenter))
             if (!TV) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures(onDoubleTap = { p -> val d = if (p.x > size.width / 2) 1 else -1; m.jump(d * 10.0); flash = d }) { bars = !bars; stir() } })
             if (flash != 0) Box(Modifier.align(if (flash > 0) Alignment.CenterEnd else Alignment.CenterStart).padding(horizontal = w * 0.16f)) { Icon(if (flash > 0) Icons.Rounded.Forward10 else Icons.Rounded.Replay10, 54.dp) }
             if (m.error.isNotEmpty()) Column(Modifier.align(Alignment.Center).widthIn(max = 460.dp), Arrangement.spacedBy(16.dp), Alignment.CenterHorizontally) {
@@ -122,11 +122,11 @@ private enum class Open { NONE, SUBS, AUDIO, SPEED, SOURCES, PARTY, SYNC, LOOK }
             val g = goal; if (!showing && g != null) Column(Modifier.align(Alignment.BottomCenter).fillMaxWidth().background(Brush.verticalGradient(listOf(Color.Transparent, Color.Black.copy(alpha = 0.7f)))).padding(horizontal = 56.dp, vertical = 30.dp), Arrangement.spacedBy(8.dp), Alignment.CenterHorizontally) { T(time(g), 26, 800); Seek(m, g, Modifier.fillMaxWidth().height(20.dp)) }
             if (m.error.isEmpty() && open == Open.NONE) {
                 val s = m.skip; val f = m.following
-                val at = Modifier.align(Alignment.BottomEnd).padding(end = 56.dp, bottom = if (showing) 104.dp else 56.dp).then(if (TV && !showing) Modifier.border(2.5.dp, Color.White, CircleShape) else Modifier)
+                val at = Modifier.align(Alignment.BottomEnd).padding(end = 56.dp, bottom = if (showing) (if (TV) 230.dp else 104.dp) else 56.dp).then(if (TV && !showing) Modifier.border(2.5.dp, Color.White, CircleShape) else Modifier)
                 if (s != null) GlassPill(s.first, Icons.Rounded.FastForward, at) { m.seek(s.second) } else if (m.ending && f != null) GlassPill(L("الحلقة التالية", "Next episode"), Icons.Rounded.SkipNext, at) { m.go(f) }
             }
             val r = Party.room; val c = r?.chat?.lastOrNull()
-            if (c != null && c.by != r.me && m.at >= 0 && Party.now - c.at < 8) Box(Modifier.align(Alignment.BottomStart).padding(start = 54.dp, bottom = 100.dp).widthIn(max = 380.dp).glass(RoundedCornerShape(18.dp)).padding(horizontal = 16.dp, vertical = 10.dp)) { T("${c.name}: ${c.text}", 14, 600, lines = 3) }
+            if (c != null && c.by != r.me && m.at >= 0 && Party.now - c.at < 8) Box(Modifier.align(Alignment.BottomStart).padding(start = 54.dp, bottom = if (TV) 230.dp else 100.dp).widthIn(max = 380.dp).glass(RoundedCornerShape(18.dp)).padding(horizontal = 16.dp, vertical = 10.dp)) { T("${c.name}: ${c.text}", 14, 600, lines = 3) }
             Note(Modifier.align(Alignment.TopCenter).padding(top = 16.dp))
         }
     }
@@ -149,7 +149,8 @@ private enum class Open { NONE, SUBS, AUDIO, SPEED, SOURCES, PARTY, SYNC, LOOK }
     Column(mod, Arrangement.spacedBy(12.dp), Alignment.CenterHorizontally) { T(L("ننتظر ", "Waiting for ") + r.waits.joinToString(L("، ", ", ")), 16, 700, lines = 1); GlassPill(L("كمّل بدون انتظار", "Go on without them")) { Party.goOn() } }
 }
 @Composable private fun Controls(m: PlayerModel, main: FocusRequester, goal: Double?, drag: (Double) -> Unit, drop: (Double) -> Unit, nudge: (Int, Int) -> Unit, stir: () -> Unit, open: (Open) -> Unit) {
-    val edge = if (TV) 48.dp else 44.dp
+    if (TV) return TvControls(m, main, goal, nudge, stir, open)
+    val edge = 44.dp
     Column(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.66f), 0.32f to Color.Transparent, 0.6f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.78f))).padding(horizontal = edge, vertical = if (TV) 30.dp else 20.dp)) {
         @Composable fun icon(i: androidx.compose.ui.graphics.vector.ImageVector, s: String, size: Dp = 46.dp, mod: Modifier = Modifier, go: () -> Unit) = Round(i, s, size, mod) { stir(); go() }
         Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
@@ -179,6 +180,37 @@ private enum class Open { NONE, SUBS, AUDIO, SPEED, SOURCES, PARTY, SYNC, LOOK }
                 .pointerInput(Unit) { var x = 0f; detectHorizontalDragGestures({ x = it.x }, { if (m.all > 0) drop(m.all * (x / size.width).coerceIn(0f, 1f)) }, { }) { c, _ -> x = c.position.x; if (m.all > 0) drag(m.all * (x / size.width).coerceIn(0f, 1f)) } }, lit || goal != null)
             T(time(m.all), 14, 700, lines = 1)
             m.following?.let { e -> GlassPill(L("التالية", "Next"), Icons.Rounded.SkipNext) { m.go(e) } }
+        }
+    }
+}
+/** Across a room: the name and the time large at the foot, and everything to press in one line under them. */
+@Composable private fun TvControls(m: PlayerModel, main: FocusRequester, goal: Double?, nudge: (Int, Int) -> Unit, stir: () -> Unit, open: (Open) -> Unit) {
+    Column(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.3f), 0.25f to Color.Transparent, 0.5f to Color.Transparent, 1f to Color.Black.copy(alpha = 0.9f))).padding(horizontal = 52.dp, vertical = 34.dp), Arrangement.spacedBy(14.dp, Alignment.Bottom)) {
+        @Composable fun icon(i: androidx.compose.ui.graphics.vector.ImageVector, s: String, mod: Modifier = Modifier, go: () -> Unit) = Round(i, s, 50.dp, mod) { stir(); go() }
+        T(m.play.item.name, 30, 900, lines = 1, tall = 1.25f)
+        T(listOf(m.play.label, m.source?.label ?: "", m.source?.addon ?: "").filter { it.isNotEmpty() }.joinToString("  ·  "), 15, 600, Color.White.copy(alpha = 0.76f), 1)
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp), Alignment.CenterVertically) {
+            T(time(goal ?: m.at), 17, 700, lines = 1)
+            var lit by remember { mutableStateOf(false) }
+            Seek(m, goal ?: m.at, Modifier.weight(1f).height(26.dp).semantics { contentDescription = L("مكان الفيلم", "Place in the film") }
+                .onKeyEvent { e -> if (e.type == KeyEventType.KeyDown && (e.key == Key.DirectionLeft || e.key == Key.DirectionRight)) { nudge(if (e.key == Key.DirectionRight) 1 else -1, e.nativeKeyEvent.repeatCount); true } else if (e.type == KeyEventType.KeyDown && (e.key == Key.DirectionCenter || e.key == Key.Enter)) { m.toggle(); true } else false }
+                .onFocusChanged { lit = it.isFocused }.focusable(), lit || goal != null)
+            T(time(m.all), 17, 700, lines = 1)
+        }
+        Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+            if (m.error.isEmpty()) {
+                icon(if (m.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (m.paused) L("تشغيل", "Play") else L("إيقاف", "Pause"), Modifier.focusRequester(main)) { m.toggle() }
+                icon(Icons.Rounded.Replay10, L("رجوع 10 ثواني", "Back 10 seconds")) { m.jump(-10.0) }
+                icon(Icons.Rounded.Forward10, L("تقديم 10 ثواني", "Forward 10 seconds")) { m.jump(10.0) }
+            }
+            m.following?.let { e -> GlassPill(L("الحلقة التالية", "Next episode"), Icons.Rounded.SkipNext) { m.go(e) } }
+            Spacer(Modifier.weight(1f))
+            GlassPill(L("الترجمة", "Subtitles"), Icons.Rounded.Subtitles) { stir(); open(Open.SUBS) }
+            GlassPill(L("المصادر", "Sources"), Icons.AutoMirrored.Rounded.FormatListBulleted) { stir(); open(Open.SOURCES) }
+            icon(Icons.Rounded.GraphicEq, L("الصوت", "Audio")) { open(Open.AUDIO) }
+            icon(Icons.Rounded.Speed, L("السرعة", "Speed")) { open(Open.SPEED) }
+            icon(if (Prefs.fill) Icons.Rounded.FullscreenExit else Icons.Rounded.Fullscreen, L("ملء الشاشة", "Fill the screen")) { Prefs.fill = !Prefs.fill }
+            if (Prefs.party) icon(Icons.Rounded.Group, L("نتابع سوا", "Watch together")) { open(Open.PARTY) }
         }
     }
 }

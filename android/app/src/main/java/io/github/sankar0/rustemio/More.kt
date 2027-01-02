@@ -2,8 +2,8 @@ package io.github.sankar0.rustemio
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
@@ -17,6 +17,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
@@ -52,10 +53,10 @@ private class Lists { var a by mutableStateOf(listOf<Item>()); var b by mutableS
 }
 
 /** What each streaming service has, in the order the engine knows them by. */
-private val services = listOf("Netflix" to 0xFFE50A14, "Disney+" to 0xFF124DCC, "Prime Video" to 0xFF008CD9, "Apple TV+" to 0xFF8C8C8C, "Max" to 0xFF4033E6, "OSN+" to 0xFFBF1A73, "Shahid" to 0xFF1AB38C, "Hulu" to 0xFF1ACC73, "Crunchyroll" to 0xFF807A8F, "STARZ" to 0xFF1A8080, "AMC+" to 0xFF596673)
+private val services = listOf("Netflix" to R.drawable.service_0, "Disney+" to R.drawable.service_1, "Prime Video" to R.drawable.service_2, "Apple TV+" to R.drawable.service_3, "Max" to R.drawable.service_4, "OSN+" to R.drawable.service_5, "Shahid" to R.drawable.service_6, "Hulu" to R.drawable.service_7, "Crunchyroll" to R.drawable.service_8, "STARZ" to R.drawable.service_9, "AMC+" to R.drawable.service_10)
 @Composable fun ServicesRow() = Strip(L("المنصات", "Services"), 11.dp) { items(services.size) { n ->
-    val (name, c) = services[n]; val s = RoundedCornerShape(16.dp)
-    Box(Modifier.size(138.dp, 76.dp).press(s, "service$n") { Nav.go { ServiceView(n) } }.clip(s).background(Brush.linearGradient(listOf(Color(c).copy(alpha = 0.6f), Color(c).copy(alpha = 0.14f)))).border(0.7.dp, Color.White.copy(alpha = 0.12f), s), Alignment.Center) { T(name, 17, 900, lines = 1, ltr = true) }
+    val (name, art) = services[n]; val s = RoundedCornerShape(18.dp)
+    Box(Modifier.size(if (TV) 160.dp else 138.dp, if (TV) 88.dp else 76.dp).press(s, "service$n", label = name) { Nav.go { ServiceView(n) } }.clip(s).background(Ink.card), Alignment.Center) { Image(painterResource(art), null, Modifier.width(122.dp)) }
 } }
 @Composable fun ServiceView(i: Int) {
     val m = kept("service") { Lists() }; val across = columns(); var ask by remember { mutableIntStateOf(0) }
@@ -91,7 +92,7 @@ private val sets = mutableStateMapOf<String, List<Item>>()
 // ---------------------------------------------------------------- the party
 
 class PartyInput { var code by mutableStateOf(""); var text by mutableStateOf(""); var bad by mutableStateOf(false) }
-@Composable fun PartyView() { val s = remember { PartyInput() }; val ctx = LocalContext.current; LaunchedEffect(Party.room?.unread) { Party.read() }; Sheet(L("نتابع سوا", "Watch together")) { party(s) { share(ctx, it) } } }
+@Composable fun PartyView() { val s = remember { PartyInput() }; val ctx = LocalContext.current; LaunchedEffect(Party.room?.unread) { Party.read() }; Sheet(L("نتابع سوا", "Watch together"), about = L("فيلم واحد على كل الأجهزة، بنفس الثانية", "One film on every device, on the same second")) { party(s) { share(ctx, it) } } }
 private fun share(ctx: android.content.Context, code: String) { val t = L("تعال نتابع سوا في Rustemio. كود الغرفة: ", "Watch with me in Rustemio. Party code: ") + Seal.show(code); runCatching { ctx.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, t), null)) } }
 @Composable fun PartyPanel(close: () -> Unit) { val s = remember { PartyInput() }; val ctx = LocalContext.current; LaunchedEffect(Party.room?.unread) { Party.read() }; Panel(L("نتابع سوا", "Watch together"), close) { party(s) { share(ctx, it) } } }
 private val full = Modifier.fillMaxWidth().wrapContentWidth().widthIn(min = 300.dp)

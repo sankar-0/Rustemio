@@ -94,13 +94,13 @@ private val stillShape = RoundedCornerShape(12.dp)
     }
     val list = m.episodes.filter { it.season == season.intValue }
     Box(Modifier.fillMaxSize()) {
-        if (TV) Backdrop(backdrop(m.item, m.ar), Modifier.align(Alignment.TopEnd).fillMaxWidth(0.86f).fillMaxHeight(0.86f))
-        CompositionLocalProvider(LocalBringIntoViewSpec provides if (TV) pinned(64.dp) else inside(40.dp)) {
+        if (TV) Backdrop(backdrop(m.item, m.ar), Modifier.fillMaxSize())
+        CompositionLocalProvider(LocalBringIntoViewSpec provides inside(if (TV) 72.dp else 40.dp)) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = if (TV) 180.dp else 60.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 item("head") {
-                    if (TV) Column(Modifier.padding(start = side, top = 64.dp).widthIn(max = 520.dp), Arrangement.spacedBy(13.dp)) {
-                        TitleArt(m.name, m.logo, 108.dp, 380.dp, true); Facts(m.item.year, m.item.rating, m.genres.take(3), m.runtime, m.mal)
-                        T(m.desc, 14, color = Color.White.copy(alpha = 0.86f), lines = 4); Spacer(Modifier.height(2.dp)); buttons()
+                    if (TV) Column(Modifier.padding(start = side).height(388.dp).widthIn(max = 580.dp), Arrangement.spacedBy(14.dp, Alignment.Bottom)) {
+                        TitleArt(m.name, m.logo, 136.dp, 420.dp, true); Facts(m.item.year, m.item.rating, m.genres.take(3), m.runtime, m.mal)
+                        T(m.desc, 16, color = Color.White.copy(alpha = 0.88f), lines = 4, tall = 1.5f); Spacer(Modifier.height(2.dp)); buttons()
                     } else Box { Backdrop(backdrop(m.item, m.ar), Modifier.fillMaxWidth().height(440.dp)); Column(Modifier.fillMaxWidth().padding(horizontal = side).padding(top = 260.dp), Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally) {
                         TitleArt(m.name, m.logo); Facts(m.item.year, m.item.rating, emptyList(), m.runtime, m.mal)
                         if (m.genres.isNotEmpty()) T(m.genres.take(4).joinToString("  ·  "), 13, 600, Ink.dim, 1)
@@ -114,8 +114,8 @@ private val stillShape = RoundedCornerShape(12.dp)
                     if (TV) item("episodes") {
                         val at = rememberLazyListState(); LaunchedEffect(season.intValue) { val k = list.indexOfFirst { it.id == next?.id }; at.scrollToItem(maxOf(0, k)) }
                         CompositionLocalProvider(LocalBringIntoViewSpec provides inside(56.dp)) { LazyRow(state = at, contentPadding = PaddingValues(horizontal = side, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(16.dp)) { items(list, { it.id }) { e ->
-                            Column(Modifier.width(224.dp).alpha(if (e.soon) 0.5f else 1f), Arrangement.spacedBy(6.dp)) {
-                                Still(e, m, Modifier.fillMaxWidth().height(126.dp).press(stillShape, e.id, label = e.name, hold = { pick = Target(e.id, e.label) }) { play(e.id, e.label) })
+                            Column(Modifier.width(256.dp).alpha(if (e.soon) 0.5f else 1f), Arrangement.spacedBy(6.dp)) {
+                                Still(e, m, Modifier.fillMaxWidth().height(144.dp).press(stillShape, e.id, label = e.name, hold = { pick = Target(e.id, e.label) }) { play(e.id, e.label) })
                                 EpisodeWords(e, 2)
                             }
                         } } }
@@ -135,7 +135,7 @@ private val stillShape = RoundedCornerShape(12.dp)
 @Composable private fun Still(e: Episode, m: DetailModel, mod: Modifier) = Box(mod.clip(stillShape)) { Pic(e.thumb.ifEmpty { m.item.bg }, Modifier.fillMaxSize()) }
 @Composable private fun EpisodeWords(e: Episode, lines: Int) {
     val n = L("الحلقة ${e.number}", "Episode ${e.number}")
-    T(e.name.ifEmpty { n }, 15, 700, lines = 1); T(listOf(n, e.day).filter { it.isNotEmpty() }.joinToString("  ·  "), 12, 600, Ink.dim, 1); if (e.desc.isNotEmpty()) T(e.desc, 12, color = Ink.dim, lines = lines)
+    T(e.name.ifEmpty { n }, if (TV) 16 else 15, 700, lines = 1); T(listOf(n, e.day).filter { it.isNotEmpty() }.joinToString("  ·  "), if (TV) 13 else 12, 600, Ink.dim, 1); if (e.desc.isNotEmpty()) T(e.desc, if (TV) 13 else 12, color = Ink.dim, lines = lines)
 }
 @Composable fun SourcesPanel(type: String, video: String, anime: Boolean, now: Source?, close: () -> Unit, choose: (Source) -> Unit) {
     var found by remember { mutableStateOf(Found()) }; var done by remember { mutableStateOf(false) }

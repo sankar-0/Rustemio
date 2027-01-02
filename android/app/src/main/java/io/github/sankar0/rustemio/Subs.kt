@@ -40,12 +40,12 @@ import kotlin.math.abs
 /** How subtitles look. They are drawn by the app, so every kind looks the same. */
 object Look {
     val colors = listOf(Triple("أبيض", "White", Color.White), Triple("أصفر", "Yellow", Color(0xFFFFE04D)), Triple("رمادي", "Grey", Color(0xFFC7C7C7)), Triple("سماوي", "Cyan", Color(0xFF8CE6FF)), Triple("أخضر", "Green", Color(0xFF99FF9E)))
-    val fonts get() = listOf("" to L("خط الجهاز", "The device's own"), "serif" to L("نسخ", "Serif"), "monospace" to "Monospace")
+    val fonts get() = listOf("" to L("خط الجهاز", "The device's own"), "thmanyah" to L("ثمانية", "Thmanyah"), "serif" to L("نسخ", "Serif"), "monospace" to "Monospace")
     private val own get() = Files.at("subtitle-font")
     private var stamp by mutableIntStateOf(0)
     private var made: Pair<Int, FontFamily?>? = null
     val family: FontFamily get() = when (Prefs.subFont) {
-        "" -> FontFamily.Default; "serif" -> FontFamily.Serif; "monospace" -> FontFamily.Monospace
+        "" -> FontFamily.Default; "thmanyah" -> Ink.thmanyah ?: FontFamily.Default; "serif" -> FontFamily.Serif; "monospace" -> FontFamily.Monospace
         else -> { val n = stamp; (made?.takeIf { it.first == n } ?: (n to read()).also { made = it }).second ?: FontFamily.Default }
     }
     private fun read(): FontFamily? = try { Face.createFromFile(own)?.takeIf { it != Face.DEFAULT }?.let { FontFamily(it) } } catch (_: Exception) { null }
@@ -102,7 +102,7 @@ object Look {
 }
 
 /** Everything about subtitles that the user may set; opened from Settings and from the player. */
-class SubInput { var key by mutableStateOf(Vault.read("gemini") ?: ""); var word by mutableStateOf(""); var asking by mutableStateOf(false)
+class SubInput { var key by mutableStateOf(Vault.read("gemini") ?: ""); var word by mutableStateOf(""); var font by mutableStateOf(""); var asking by mutableStateOf(false)
     fun save() {
         val k = key.trim(); Vault.write(k.ifEmpty { null }, "gemini")
         if (k.isEmpty()) { word = L("انمسح المفتاح", "Key removed"); return }
@@ -111,7 +111,7 @@ class SubInput { var key by mutableStateOf(Vault.read("gemini") ?: ""); var word
     }
 }
 private val langs = listOf("ara", "eng", "fre", "ger", "spa", "ita", "tur", "jpn", "kor", "hin", "urd", "ind")
-@Composable fun SubSettings() { val s = remember { SubInput() }; Sheet(L("الترجمة", "Subtitles")) { subRows(s, true) } }
+@Composable fun SubSettings() { val s = remember { SubInput() }; Sheet(L("الترجمة", "Subtitles"), about = L("الحجم واللون والخط، واللغة، وترجمة الذكاء الاصطناعي", "Size, colour and font, the language, and AI translation")) { subRows(s, true) } }
 fun LazyListScope.subRows(s: SubInput, sample: Boolean) {
     if (sample) item { Box(Modifier.fillMaxWidth().height(136.dp).clip(RoundedCornerShape(20.dp)).background(Brush.verticalGradient(listOf(Color(0xFF2E3347), Color(0xFF0D0F17)))), Alignment.Center) { SubText(L("كذا يطلع شكل الترجمة\nفوق الفيلم", "This is how subtitles look\nover the film"), 360.dp) } }
     group(L("الشكل", "Look"), rows = listOf(
@@ -121,7 +121,7 @@ fun LazyListScope.subRows(s: SubInput, sample: Boolean) {
         { Choose(L("اللون", "Colour"), Prefs.subColor, Look.colors.mapIndexed { n, c -> n to L(c.first, c.second) }) { Prefs.subColor = it } },
         { Switch(L("خلفية غامقة", "Dark box"), Prefs.subBox) { Prefs.subBox = it } },
         { Choose(L("الخط", "Font"), Prefs.subFont, Look.fonts + if (Prefs.subFont == "own") listOf("own" to L("خطك", "Your own")) else emptyList()) { Prefs.subFont = it } },
-        { if (!TV) { val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) Ui.launch { if (withContext(Dispatchers.IO) { Look.bring(u) }) Look.brought() } }; Go(L("ارفع خط من عندك", "Use a font of your own")) { runCatching { pick.launch(arrayOf("font/*", "application/x-font-ttf", "application/x-font-otf", "application/octet-stream")) } } } },
+        { if (!TV) { val pick = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) Ui.launch { s.font = if (withContext(Dispatchers.IO) { Look.bring(u) }) { Look.brought(); L("تم، الترجمة الآن بخطك", "Done. Subtitles now use your font") } else L("هذا الملف ما هو خط. اختر ملف ttf أو otf", "This is not a font. Pick a ttf or otf file") } }; Go(L("ارفع خط من عندك", "Use a font of your own"), under = s.font) { runCatching { pick.launch(arrayOf("*/*")) } } } },
         { Go(L("رجّع الشكل الافتراضي", "Back to the default look"), color = Ink.dim) { Prefs.subSize = 22.0; Prefs.subPos = 22.0; Prefs.subEdge = 1.5; Prefs.subColor = 0; Prefs.subBox = false; Prefs.subFont = "" } }))
     group(L("التشغيل", "Playing"), rows = listOf(
         { Switch(L("شغّل الترجمة تلقائياً", "Turn on by itself"), Prefs.subs) { Prefs.subs = it } },

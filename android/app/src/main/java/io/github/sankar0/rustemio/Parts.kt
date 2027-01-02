@@ -111,7 +111,7 @@ object Nav {
 // ---------------------------------------------------------------- words and pictures
 
 @Composable fun T(s: String, size: Int = 15, w: Int = 500, color: Color = Color.White, lines: Int = Int.MAX_VALUE, align: TextAlign = TextAlign.Unspecified, mod: Modifier = Modifier, tall: Float = 1.4f, mono: Boolean = false, ltr: Boolean = false) =
-    BasicText(s, mod, TextStyle(color = color, fontSize = size.sp, fontWeight = FontWeight(w), textAlign = if (align == TextAlign.Center) align else if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left, lineHeight = (size * tall).sp, fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default, fontFeatureSettings = "tnum", textDirection = if (ltr) TextDirection.Ltr else TextDirection.Content), overflow = TextOverflow.Ellipsis, maxLines = lines)
+    BasicText(s, mod, TextStyle(color = color, fontSize = size.sp, fontWeight = FontWeight(w), textAlign = if (align == TextAlign.Center) align else if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left, lineHeight = (size * tall).sp, fontFamily = if (mono) FontFamily.Monospace else Ink.face, fontFeatureSettings = "tnum", textDirection = if (ltr) TextDirection.Ltr else TextDirection.Content), overflow = TextOverflow.Ellipsis, maxLines = lines)
 @Composable fun Head(s: String, mod: Modifier = Modifier) = T(s, 19, 800, lines = 1, mod = mod)
 @Composable fun Icon(i: ImageVector, size: Dp = 22.dp, color: Color = Color.White, mod: Modifier = Modifier) = Image(rememberVectorPainter(i), null, mod.size(size), colorFilter = ColorFilter.tint(color))
 @Composable fun Pic(url: String, mod: Modifier = Modifier, fit: ContentScale = ContentScale.Crop, back: Color = Color.White.copy(alpha = 0.05f), align: Alignment = Alignment.Center) =
@@ -121,8 +121,8 @@ object Nav {
 fun Modifier.glass(shape: Shape = CircleShape): Modifier = clip(shape).background(Color(0xB3181A20)).background(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.13f), Color.White.copy(alpha = 0.04f))))
     .border(0.7.dp, Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.34f), Color.White.copy(alpha = 0.07f))), shape)
 
-/** Anything that is pressed, by a finger or by the remote. With the remote on it, it grows a little and has a white ring. */
-@Composable fun Modifier.press(shape: Shape = RoundedCornerShape(14.dp), key: String = "", first: Boolean = false, grow: Float = 1.06f, label: String = "", enabled: Boolean = true, lit: (() -> Unit)? = null, hold: (() -> Unit)? = null, on: () -> Unit): Modifier {
+/** Anything that is pressed, by a finger or by the remote. With the remote on it, it grows a little and has a white ring, or is white itself. */
+@Composable fun Modifier.press(shape: Shape = RoundedCornerShape(14.dp), key: String = "", first: Boolean = false, grow: Float = 1.06f, label: String = "", enabled: Boolean = true, lit: (() -> Unit)? = null, hold: (() -> Unit)? = null, ring: Boolean = true, on: () -> Unit): Modifier {
     val page = LocalPage.current
     val src = remember { MutableInteractionSource() }
     val focused by src.collectIsFocusedAsState()
@@ -134,26 +134,36 @@ fun Modifier.glass(shape: Shape = CircleShape): Modifier = clip(shape).backgroun
         if (if (page.last.isEmpty()) first else page.last == key) for (n in 0 until 40) { withFrameNanos { }; if (!page.want) break; runCatching { asks.requestFocus() } }
     }
     return this.zIndex(if (focused) 1f else 0f).graphicsLayer { scaleX = scale; scaleY = scale }
-        .then(if (focused) Modifier.border(2.5.dp, Color.White, shape) else Modifier)
+        .then(if (focused && ring) Modifier.border(if (TV) 3.dp else 2.5.dp, Color.White, shape) else Modifier)
         .focusRequester(asks)
         .onFocusChanged { if (it.isFocused) { if (key.isNotEmpty()) page.last = key; page.want = false; lit?.invoke() } }
         .semantics { if (label.isNotEmpty()) contentDescription = label }
         .combinedClickable(src, null, enabled = enabled, role = Role.Button, onLongClick = hold, onClick = on)
 }
 
-/** Opens by itself: the white pill of a screen's main deed. */
-@Composable fun MainPill(s: String, icon: ImageVector? = null, mod: Modifier = Modifier, key: String = "", first: Boolean = false, enabled: Boolean = true, on: () -> Unit) =
-    Row(mod.press(CircleShape, key, first, enabled = enabled, on = on).clip(CircleShape).background(Color.White.copy(alpha = if (enabled) 1f else 0.35f)).padding(horizontal = 22.dp, vertical = 13.dp), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
-        if (icon != null) Icon(icon, 22.dp, Color.Black); T(s, 16, 700, Color.Black, 1)
+/** Across a room only one button may be white: the one that the remote stands on. */
+fun Modifier.face(hot: Boolean, shape: Shape = CircleShape): Modifier = if (hot) clip(shape).background(Color.White) else if (TV) clip(shape).background(Color.White.copy(alpha = 0.15f)) else glass(shape)
+/** The white pill of a screen's main deed. */
+@Composable fun MainPill(s: String, icon: ImageVector? = null, mod: Modifier = Modifier, key: String = "", first: Boolean = false, enabled: Boolean = true, on: () -> Unit) {
+    var hot by remember { mutableStateOf(false) }; val ink = if (TV && !hot) Color.White else Color.Black
+    Row(mod.onFocusChanged { hot = it.isFocused }.press(CircleShape, key, first, enabled = enabled, ring = !TV, on = on).clip(CircleShape).background(Color.White.copy(alpha = if (TV && !hot) 0.22f else if (enabled) 1f else 0.35f)).padding(horizontal = if (TV) 28.dp else 22.dp, vertical = 13.dp), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+        if (icon != null) Icon(icon, 22.dp, ink); T(s, if (TV) 17 else 16, 700, ink, 1)
     }
-@Composable fun GlassPill(s: String, icon: ImageVector? = null, mod: Modifier = Modifier, key: String = "", first: Boolean = false, color: Color = Color.White, on: () -> Unit) =
-    Row(mod.press(CircleShape, key, first, on = on).glass().padding(horizontal = 20.dp, vertical = 12.dp), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
-        if (icon != null) Icon(icon, 20.dp, color); T(s, 15, 700, color, 1)
+}
+@Composable fun GlassPill(s: String, icon: ImageVector? = null, mod: Modifier = Modifier, key: String = "", first: Boolean = false, color: Color = Color.White, on: () -> Unit) {
+    var hot by remember { mutableStateOf(false) }; val on0 = TV && hot; val ink = if (on0) Color.Black else color
+    Row(mod.onFocusChanged { hot = it.isFocused }.press(CircleShape, key, first, ring = !TV, on = on).face(on0).padding(horizontal = 20.dp, vertical = 12.dp), Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+        if (icon != null) Icon(icon, 20.dp, ink); T(s, 15, 700, ink, 1)
     }
-@Composable fun Round(i: ImageVector, name: String, size: Dp = 48.dp, mod: Modifier = Modifier, key: String = "", first: Boolean = false, on: () -> Unit) =
-    Box(mod.size(size).press(CircleShape, key, first, 1.1f, name, on = on).glass(), Alignment.Center) { Icon(i, size * 0.46f) }
-@Composable fun Chip(s: String, chosen: Boolean, key: String = "", first: Boolean = false, on: () -> Unit) =
-    Box(Modifier.press(CircleShape, key, first, on = on).clip(CircleShape).background(if (chosen) Color.White else Ink.card).padding(horizontal = 16.dp, vertical = 10.dp)) { T(s, 14, 700, if (chosen) Color.Black else Color.White, 1) }
+}
+@Composable fun Round(i: ImageVector, name: String, size: Dp = 48.dp, mod: Modifier = Modifier, key: String = "", first: Boolean = false, on: () -> Unit) {
+    var hot by remember { mutableStateOf(false) }; val on0 = TV && hot
+    Box(mod.onFocusChanged { hot = it.isFocused }.size(size).press(CircleShape, key, first, 1.1f, name, ring = !TV, on = on).face(on0), Alignment.Center) { Icon(i, size * 0.46f, if (on0) Color.Black else Color.White) }
+}
+@Composable fun Chip(s: String, chosen: Boolean, key: String = "", first: Boolean = false, on: () -> Unit) {
+    var hot by remember { mutableStateOf(false) }; val white = if (TV) hot else chosen
+    Box(Modifier.onFocusChanged { hot = it.isFocused }.press(CircleShape, key, first, ring = !TV, on = on).clip(CircleShape).background(if (white) Color.White else if (chosen) Color.White.copy(alpha = 0.3f) else Ink.card).padding(horizontal = if (TV) 20.dp else 16.dp, vertical = 10.dp)) { T(s, if (TV) 15 else 14, 700, if (white) Color.Black else Color.White, 1) }
+}
 
 @Composable fun Spin(mod: Modifier = Modifier, size: Dp = 34.dp) {
     val t by rememberInfiniteTransition(label = "spin").animateFloat(0f, 360f, infiniteRepeatable(tween(900, easing = LinearEasing)), label = "spin")
@@ -169,7 +179,7 @@ fun Modifier.glass(shape: Shape = CircleShape): Modifier = clip(shape).backgroun
     var writing by remember { mutableStateOf(false) }
     var was by remember { mutableStateOf(false) }
     val shape = RoundedCornerShape(18.dp)
-    val style = TextStyle(Color.White, (if (big) 22 else 16).sp, FontWeight(if (big) 800 else 500), textAlign = if (big) TextAlign.Center else TextAlign.Start, textDirection = if (ltr) TextDirection.Ltr else TextDirection.Content)
+    val style = TextStyle(Color.White, (if (big) 22 else 16).sp, FontWeight(if (big) 800 else 500), fontFamily = Ink.face, textAlign = if (big) TextAlign.Center else TextAlign.Start, textDirection = if (ltr) TextDirection.Ltr else TextDirection.Content)
     // On a television the frame is what the remote stops at, and the text inside only once it is pressed.
     Row(mod.fillMaxWidth().then(if (TV) Modifier.press(shape, key, first, 1.01f) { writing = true } else Modifier).clip(shape).background(Color.White.copy(alpha = 0.09f)).padding(horizontal = 16.dp, vertical = if (big) 17.dp else 14.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         if (icon != null) Icon(icon, 21.dp, Ink.dim)
@@ -192,14 +202,20 @@ fun Modifier.glass(shape: Shape = CircleShape): Modifier = clip(shape).backgroun
 @Composable fun pinned(top: Dp): BringIntoViewSpec { val px = with(androidx.compose.ui.platform.LocalDensity.current) { top.toPx() }; return remember(px) { object : BringIntoViewSpec { override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float) = offset - px } } }
 @Composable fun inside(edge: Dp): BringIntoViewSpec { val px = with(androidx.compose.ui.platform.LocalDensity.current) { edge.toPx() }; return remember(px) { object : BringIntoViewSpec { override fun calculateScrollDistance(offset: Float, size: Float, containerSize: Float): Float { val a = offset - px; val b = offset + size + px - containerSize; return if (a < 0) a else if (b > 0) b else 0f } } } }
 
-val side: Dp get() = if (TV) 36.dp else 18.dp
-/** A page with its name at the top. */
-@Composable fun Sheet(title: String, gap: Dp = 12.dp, body: LazyListScope.() -> Unit) {
+val side: Dp get() = if (TV) 48.dp else 18.dp
+/** Where a page begins: beside the tabs, when there are any. */
+val edge: Dp get() = if (TV && Nav.stack.isEmpty()) 92.dp else side
+/** A page with its name at the top. On a television one with words about it has them beside its list, which is then no wider than is easy to read. */
+@Composable fun Sheet(title: String, gap: Dp = 12.dp, about: String = "", body: LazyListScope.() -> Unit) {
+    if (TV && about.isNotEmpty()) return Row(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxHeight().weight(0.36f).padding(start = edge, end = 20.dp, top = 64.dp), Arrangement.spacedBy(12.dp)) { T(title, 38, 900, lines = 2, tall = 1.2f); T(about, 16, color = Ink.dim, tall = 1.5f) }
+        CompositionLocalProvider(LocalBringIntoViewSpec provides inside(90.dp)) { LazyColumn(Modifier.weight(0.64f).fillMaxHeight().imePadding(), rememberLazyListState(), PaddingValues(10.dp, 40.dp, 48.dp, 140.dp), verticalArrangement = Arrangement.spacedBy(gap), content = body) }
+    }
     val top = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     CompositionLocalProvider(LocalBringIntoViewSpec provides inside(70.dp)) {
-        LazyColumn(Modifier.fillMaxSize().imePadding(), rememberLazyListState(), PaddingValues(side, top + (if (TV) 28.dp else 16.dp), side, 120.dp), verticalArrangement = Arrangement.spacedBy(gap)) {
+        LazyColumn(Modifier.fillMaxSize().imePadding(), rememberLazyListState(), PaddingValues(start = edge, top = top + (if (TV) 34.dp else 16.dp), end = side, bottom = 120.dp), verticalArrangement = Arrangement.spacedBy(gap)) {
             item {
-                Row(Modifier.padding(bottom = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { if (!TV && Nav.stack.isNotEmpty()) BackRound(); T(title, 28, 800, lines = 1) }
+                Row(Modifier.padding(bottom = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) { if (!TV && Nav.stack.isNotEmpty()) BackRound(); T(title, if (TV) 36 else 28, if (TV) 900 else 800, lines = 1) }
             }
             body()
         }
