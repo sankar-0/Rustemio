@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- One file for phones and for televisions. -->
@@ -7,7 +7,7 @@
     <uses-feature android:name="android.software.leanback" android:required="false" />
     <!-- Films from add-ons may come without https, and the engine's address on the device itself does. -->
     <application android:name=".App" android:label="Rustemio" android:icon="@mipmap/icon" android:banner="@drawable/banner" android:theme="@style/Rustemio"
-        android:allowBackup="false" android:largeHeap="true" android:supportsRtl="true" android:usesCleartextTraffic="true" android:appCategory="video">
+        android:allowBackup="false" android:largeHeap="true" android:supportsRtl="true" android:usesCleartextTraffic="true" android:networkSecurityConfig="@xml/net" tools:replace="android:networkSecurityConfig" android:appCategory="video">
         <activity android:name=".Main" android:exported="true" android:launchMode="singleTask" android:resizeableActivity="true" android:windowSoftInputMode="adjustResize"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|navigation|uiMode|density|locale|layoutDirection|fontScale">
             <intent-filter>

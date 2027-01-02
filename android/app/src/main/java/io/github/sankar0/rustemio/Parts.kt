@@ -62,6 +62,7 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -93,7 +94,7 @@ class Page(val body: @Composable () -> Unit) {
     val bag = HashMap<String, Any>()
     var last = ""
     /** It has just come up, and something on it is to be lit. */
-    var want = true
+    var want by mutableStateOf(true)
     companion object { private var next = 1 }
 }
 val LocalPage = compositionLocalOf<Page> { error("no page") }
@@ -110,7 +111,7 @@ object Nav {
 // ---------------------------------------------------------------- words and pictures
 
 @Composable fun T(s: String, size: Int = 15, w: Int = 500, color: Color = Color.White, lines: Int = Int.MAX_VALUE, align: TextAlign = TextAlign.Unspecified, mod: Modifier = Modifier, tall: Float = 1.4f, mono: Boolean = false, ltr: Boolean = false) =
-    BasicText(s, mod, TextStyle(color = color, fontSize = size.sp, fontWeight = FontWeight(w), textAlign = align, lineHeight = (size * tall).sp, fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default, fontFeatureSettings = "tnum", textDirection = if (ltr) TextDirection.Ltr else TextDirection.Content), overflow = TextOverflow.Ellipsis, maxLines = lines)
+    BasicText(s, mod, TextStyle(color = color, fontSize = size.sp, fontWeight = FontWeight(w), textAlign = if (align == TextAlign.Center) align else if (LocalLayoutDirection.current == LayoutDirection.Rtl) TextAlign.Right else TextAlign.Left, lineHeight = (size * tall).sp, fontFamily = if (mono) FontFamily.Monospace else FontFamily.Default, fontFeatureSettings = "tnum", textDirection = if (ltr) TextDirection.Ltr else TextDirection.Content), overflow = TextOverflow.Ellipsis, maxLines = lines)
 @Composable fun Head(s: String, mod: Modifier = Modifier) = T(s, 19, 800, lines = 1, mod = mod)
 @Composable fun Icon(i: ImageVector, size: Dp = 22.dp, color: Color = Color.White, mod: Modifier = Modifier) = Image(rememberVectorPainter(i), null, mod.size(size), colorFilter = ColorFilter.tint(color))
 @Composable fun Pic(url: String, mod: Modifier = Modifier, fit: ContentScale = ContentScale.Crop, back: Color = Color.White.copy(alpha = 0.05f), align: Alignment = Alignment.Center) =
@@ -129,7 +130,8 @@ fun Modifier.glass(shape: Shape = CircleShape): Modifier = clip(shape).backgroun
     val scale by animateFloatAsState(if (pressed) 0.96f else if (focused) grow else 1f, spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessMediumLow), label = "press")
     val asks = remember { FocusRequester() }
     if (TV && (key.isNotEmpty() || first)) LaunchedEffect(page, page.want) {
-        if (page.want && (if (page.last.isEmpty()) first else page.last == key)) { withFrameNanos { }; if (runCatching { asks.requestFocus() }.isSuccess) page.want = false }
+        // What has just been put on the page may not be ready to be lit in its first moments.
+        if (if (page.last.isEmpty()) first else page.last == key) for (n in 0 until 40) { withFrameNanos { }; if (!page.want) break; runCatching { asks.requestFocus() } }
     }
     return this.zIndex(if (focused) 1f else 0f).graphicsLayer { scaleX = scale; scaleY = scale }
         .then(if (focused) Modifier.border(2.5.dp, Color.White, shape) else Modifier)
@@ -210,7 +212,7 @@ val side: Dp get() = if (TV) 36.dp else 18.dp
     Immerse()
     val page = remember { Page {} }
     CompositionLocalProvider(LocalPage provides page, androidx.compose.ui.platform.LocalLayoutDirection provides way) {
-        BoxWithConstraints(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.45f)).pointerInput(Unit) { detectTapGestures { close() } }) {
+        BoxWithConstraints(Modifier.fillMaxSize().onPreviewKeyEvent { e -> if (TV && e.key == Key.Back) { if (e.type == KeyEventType.KeyUp) close(); true } else false }.background(Color.Black.copy(alpha = 0.45f)).pointerInput(Unit) { detectTapGestures { close() } }) {
             val low = maxWidth < maxHeight
             val shape = if (low) RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp) else RoundedCornerShape(24.dp)
             Column((if (low) Modifier.align(Alignment.BottomCenter).fillMaxWidth().heightIn(max = maxHeight * 0.78f) else Modifier.align(Alignment.CenterEnd).padding(16.dp).width(minOf(wide, maxWidth * 0.62f)).fillMaxHeight())
@@ -271,11 +273,11 @@ private val rowShape = RoundedCornerShape(16.dp)
     if (open) Panel(s, { open = false }) { items(all.size) { n -> Pick(all[n].second, all[n].first == now, first = if (all.any { it.first == now }) all[n].first == now else n == 0) { set(all[n].first); open = false } } }
 }
 /** A number between two buttons, for fingers and for the remote alike. */
-@Composable fun Steps(s: String, v: Double, from: Double, to: Double, by: Double, show: (Double) -> String = { String.format(java.util.Locale.ROOT, "%.0f", it) }, set: (Double) -> Unit) {
+@Composable fun Steps(s: String, v: Double, from: Double, to: Double, by: Double, show: (Double) -> String = { String.format(java.util.Locale.ROOT, "%.0f", it) }, first: Boolean = false, set: (Double) -> Unit) {
     fun go(d: Double) { val n = Math.round((v + d) / by) * by; set(if (abs(n) < by / 2) 0.0 else n.coerceIn(from, to)) }
     Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 7.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         T(s, 16, mod = Modifier.weight(1f))
-        Small("−", "$s −") { go(-by) }; T(show(v), 16, 700, lines = 1, align = TextAlign.Center, mod = Modifier.widthIn(min = 46.dp), ltr = true); Small("+", "$s +") { go(by) }
+        Small("−", "$s −", first) { go(-by) }; T(show(v), 16, 700, lines = 1, align = TextAlign.Center, mod = Modifier.widthIn(min = 46.dp), ltr = true); Small("+", "$s +") { go(by) }
     }
 }
-@Composable fun Small(s: String, label: String = s, on: () -> Unit) = Box(Modifier.press(CircleShape, label, label = label, on = on).clip(CircleShape).background(Color.White.copy(alpha = 0.1f)).defaultMinSize(42.dp, 40.dp).padding(horizontal = 11.dp), Alignment.Center) { T(s, 16, 700, lines = 1, ltr = true) }
+@Composable fun Small(s: String, label: String = s, first: Boolean = false, on: () -> Unit) = Box(Modifier.press(CircleShape, label, first, label = label, on = on).clip(CircleShape).background(Color.White.copy(alpha = 0.1f)).defaultMinSize(42.dp, 40.dp).padding(horizontal = 11.dp), Alignment.Center) { T(s, 16, 700, lines = 1, ltr = true) }

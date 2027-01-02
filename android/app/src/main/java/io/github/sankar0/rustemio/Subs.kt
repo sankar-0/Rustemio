@@ -115,7 +115,7 @@ private val langs = listOf("ara", "eng", "fre", "ger", "spa", "ita", "tur", "jpn
 fun LazyListScope.subRows(s: SubInput, sample: Boolean) {
     if (sample) item { Box(Modifier.fillMaxWidth().height(136.dp).clip(RoundedCornerShape(20.dp)).background(Brush.verticalGradient(listOf(Color(0xFF2E3347), Color(0xFF0D0F17)))), Alignment.Center) { SubText(L("كذا يطلع شكل الترجمة\nفوق الفيلم", "This is how subtitles look\nover the film"), 360.dp) } }
     group(L("الشكل", "Look"), rows = listOf(
-        { Steps(L("الحجم", "Size"), Prefs.subSize, 14.0, 40.0, 1.0) { Prefs.subSize = it } },
+        { Steps(L("الحجم", "Size"), Prefs.subSize, 14.0, 40.0, 1.0, first = true) { Prefs.subSize = it } },
         { Steps(L("الارتفاع", "Height"), Prefs.subPos, 4.0, 150.0, 6.0) { Prefs.subPos = it } },
         { Steps(L("الحواف السوداء", "Black edge"), Prefs.subEdge, 0.0, 3.0, 0.5, { String.format(Locale.ROOT, "%.1f", it) }) { Prefs.subEdge = it } },
         { Choose(L("اللون", "Colour"), Prefs.subColor, Look.colors.mapIndexed { n, c -> n to L(c.first, c.second) }) { Prefs.subColor = it } },

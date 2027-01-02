@@ -128,7 +128,7 @@ private val paints = listOf(Triple(0xff5a5f, 0xc81d32, 0xffffff), Triple(0x4f9df
     Sheet(L("حسابي", "My profile"), 16.dp) {
         item { Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally) {
             MyAvatar(108.dp)
-            Field(Prefs.nick, L("اسمك", "Your name"), Modifier.widthIn(max = 420.dp), "nick", big = true) { Prefs.nick = it.take(24) }
+            Field(Prefs.nick, L("اسمك", "Your name"), Modifier.widthIn(max = 420.dp), "nick", true, big = true) { Prefs.nick = it.take(24) }
             if (!TV) GlassPill(L("صورة من الجوال", "A photo of yours"), Icons.Rounded.Image) { photo.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }
             Field(text, L("دوّر شخصية أو عمل", "Character or title"), key = "find", icon = Icons.Rounded.Search) { text = it }
         } }

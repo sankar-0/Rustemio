@@ -115,7 +115,7 @@ private fun androidx.compose.foundation.lazy.LazyListScope.party(s: PartyInput, 
         }
         Column(Modifier.fillMaxWidth().background(Ink.card, RoundedCornerShape(20.dp)).padding(12.dp), Arrangement.spacedBy(9.dp)) {
             r.chat.takeLast(30).forEach { c -> Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) { T(c.name, 14, 800, Ink.dim, 1); T(c.text, 14) } }
-            Field(s.text, L("اكتب رسالة", "Message"), key = "say", done = androidx.compose.ui.text.input.ImeAction.Send, after = { Party.write(s.text); s.text = "" }) { s.text = it }
+            Field(s.text, L("اكتب رسالة", "Message"), key = "say", first = r.st.media == null || Party.on, done = androidx.compose.ui.text.input.ImeAction.Send, after = { Party.write(s.text); s.text = "" }) { s.text = it }
         }
         if (r.st.host == r.me) GlassPill(if (r.st.lock) L("افتح التحكم للكل", "Let everyone control") else L("التحكم لي أنا بس", "Only I control"), if (r.st.lock) Icons.Rounded.LockOpen else Icons.Rounded.Lock, full, "lock") { Party.lock() }
         GlassPill(L("اطلع من الغرفة", "Leave"), Icons.Rounded.Logout, full, "leave") { Party.leave() }

@@ -99,7 +99,7 @@ object Net {
         val c = (if (fresh) plain else kept).newBuilder().readTimeout(ms, TimeUnit.MILLISECONDS).callTimeout(ms + 5000, TimeUnit.MILLISECONDS).build().newCall(r)
         k.invokeOnCancellation { c.cancel() }
         c.enqueue(object : Callback {
-            override fun onFailure(call: Call, e: IOException) { if (k.isActive) k.resume(null) }
+            override fun onFailure(call: Call, e: IOException) { if (BuildConfig.PROBE) android.util.Log.w("rustemio", "${r.url.host}${r.url.encodedPath.takeLast(40)}: $e"); if (k.isActive) k.resume(null) }
             override fun onResponse(call: Call, response: Response) {
                 val t = try { response.use { if (it.isSuccessful) it.body.string() else null } } catch (_: Exception) { null }
                 if (k.isActive) k.resume(t)

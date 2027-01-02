@@ -129,7 +129,7 @@ object Store {
         val u = r?.get("link")?.s ?: ""
         val host = try { URI(u).host ?: "" } catch (_: Exception) { "" }
         if (r == null || !(host == "stremio.com" || host.endsWith(".stremio.com"))) { error = L("ما فيه اتصال", "No connection"); return null }
-        return Link(u, r["code"].s, r["qrcode"].s.takeIf { it.startsWith("data:image/") } ?: "")
+        return Link(u, r["code"].s, r["qrcode"].s.takeIf { it.startsWith("https://link.stremio.com/") || it.startsWith("data:image/") } ?: "")
     }
     suspend fun waitFor(code: String): Boolean {
         repeat(150) {

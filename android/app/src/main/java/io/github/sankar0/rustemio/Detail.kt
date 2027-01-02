@@ -86,7 +86,7 @@ private val stillShape = RoundedCornerShape(12.dp)
     val go = listOf(if (Store.place(m.item.id, target.id) > 0) L("أكمل", "Resume") else L("شاهد", "Watch"), target.label).filter { it.isNotEmpty() }.joinToString(" ")
     val buttons: @Composable () -> Unit = {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            MainPill(go, Icons.Rounded.PlayArrow, key = "watch", first = true, enabled = m.ready || m.item.type == "movie") { if (m.ready || m.item.type == "movie") play(target.id, target.label) }
+            MainPill(go, Icons.Rounded.PlayArrow, key = "watch", first = true) { if (m.ready || m.item.type == "movie") play(target.id, target.label) }
             Round(Icons.AutoMirrored.Rounded.FormatListBulleted, L("المصادر", "Sources"), key = "sources") { pick = target }
             Round(if (Hearts.has(m.item.id)) Icons.Rounded.Favorite else Icons.Rounded.FavoriteBorder, L("المفضلة", "Favorites"), key = "heart") { Hearts.toggle(m.item) }
             Round(if (Store.has(m.item.id)) Icons.Rounded.Check else Icons.Rounded.Add, L("مكتبتي", "Library"), key = "library") { Store.toggle(m.item) }
@@ -94,19 +94,19 @@ private val stillShape = RoundedCornerShape(12.dp)
     }
     val list = m.episodes.filter { it.season == season.intValue }
     Box(Modifier.fillMaxSize()) {
-        Backdrop(backdrop(m.item, m.ar), if (TV) Modifier.align(Alignment.TopEnd).fillMaxWidth(0.86f).fillMaxHeight(0.86f) else Modifier.fillMaxWidth().height(440.dp))
+        if (TV) Backdrop(backdrop(m.item, m.ar), Modifier.align(Alignment.TopEnd).fillMaxWidth(0.86f).fillMaxHeight(0.86f))
         CompositionLocalProvider(LocalBringIntoViewSpec provides if (TV) pinned(64.dp) else inside(40.dp)) {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = if (TV) 180.dp else 60.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
                 item("head") {
                     if (TV) Column(Modifier.padding(start = side, top = 64.dp).widthIn(max = 520.dp), Arrangement.spacedBy(13.dp)) {
                         TitleArt(m.name, m.logo, 108.dp, 380.dp, true); Facts(m.item.year, m.item.rating, m.genres.take(3), m.runtime, m.mal)
                         T(m.desc, 14, color = Color.White.copy(alpha = 0.86f), lines = 4); Spacer(Modifier.height(2.dp)); buttons()
-                    } else Column(Modifier.fillMaxWidth().padding(horizontal = side).padding(top = 260.dp), Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally) {
+                    } else Box { Backdrop(backdrop(m.item, m.ar), Modifier.fillMaxWidth().height(440.dp)); Column(Modifier.fillMaxWidth().padding(horizontal = side).padding(top = 260.dp), Arrangement.spacedBy(14.dp), Alignment.CenterHorizontally) {
                         TitleArt(m.name, m.logo); Facts(m.item.year, m.item.rating, emptyList(), m.runtime, m.mal)
                         if (m.genres.isNotEmpty()) T(m.genres.take(4).joinToString("  ·  "), 13, 600, Ink.dim, 1)
                         buttons()
                         T(m.desc, 15, color = Color.White.copy(alpha = 0.86f), mod = Modifier.fillMaxWidth(), tall = 1.55f)
-                    }
+                    } }
                 }
                 if (!m.ready) item("wait") { Wait() }
                 if (m.episodes.isNotEmpty()) {

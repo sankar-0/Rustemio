@@ -2,6 +2,7 @@
 # Opens the screens in an emulator and takes their pictures: bash look.sh pages|player phone|tv
 mkdir -p shots; ID=io.github.sankar0.rustemio; TV=; [ "$2" = tv ] && TV=1
 adb install -r android/probe/*.apk || exit 1
+adb shell settings put secure immersive_mode_confirmations confirmed; adb shell settings put global hide_error_dialogs 1
 adb logcat -G 8M; adb logcat -c
 snap() { adb exec-out screencap -p > "shots/$1.png"; }
 key() { for k in "$@"; do adb shell input keyevent "$k"; sleep 0.7; done; }
@@ -20,7 +21,7 @@ if [ "$1" = pages ]; then
   shot search 6 --es lang ar --ei tab 1
   shot library 5 --es lang ar --ei tab 2
   shot settings 6 --es lang ar --ei tab 3
-  if [ $TV ]; then key DPAD_DOWN DPAD_DOWN DPAD_CENTER; else adb shell input swipe 500 1800 500 600 300; fi; sleep 2; snap settings-down; 
+  if [ $TV ]; then key DPAD_DOWN DPAD_DOWN DPAD_CENTER; else adb shell input swipe 500 1800 500 600 300; fi; sleep 2; snap settings-down
   shot profile 12 --es lang ar --es screen profile
   shot subs 6 --es lang ar --es screen subs
   shot signin 9 --es lang ar --es screen signin
@@ -39,6 +40,7 @@ else
   shot warm 30 --es lang ar --es addon http://localhost:8099/manifest.json
   shot ai 40 --es lang ar --es play movie/tt9999999
   if [ $TV ]; then key DPAD_RIGHT DPAD_RIGHT DPAD_RIGHT; snap seek; sleep 6; key DPAD_UP; sleep 1; snap bars; key DPAD_UP DPAD_CENTER; sleep 2; snap panel; key BACK BACK; sleep 1; snap plain; else adb shell input tap 1200 540; sleep 1; snap bars; fi
+  key MEDIA_PAUSE; sleep 1; snap paused
   shot film 30 --es lang en --es film $B
   # Free films of the Blender Foundation, as torrents.
   shot torrent-start 6 --es lang ar --es film 08ada5a7a6183aae1e09d831df6748d566095a10
@@ -46,5 +48,5 @@ else
   adb shell dumpsys meminfo $ID | grep -E "TOTAL|Native Heap|Java Heap" | head -5
   kill $SERVER
 fi
-adb logcat -d > shots/all.log; grep -E "AndroidRuntime|FATAL|rustemio|ANR in" shots/all.log | tail -60 > shots/log.txt; cat shots/log.txt
+adb logcat -d > shots/all.log; grep -E "AndroidRuntime|FATAL| rustemio *:|ANR in" shots/all.log | tail -60 > shots/log.txt; cat shots/log.txt
 [ ! -e shots/FAILED ]

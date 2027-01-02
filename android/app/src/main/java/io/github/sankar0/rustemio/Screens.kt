@@ -94,7 +94,7 @@ fun LazyListScope.grid(list: List<Item>, across: Int, first: Boolean = false) = 
 @Composable fun Backdrop(url: String, mod: Modifier) = Box(mod.clipToBounds()) {
     AnimatedContent(url, Modifier.fillMaxSize(), { fadeIn(tween(450)) togetherWith fadeOut(tween(450)) }, label = "backdrop") { Pic(it, Modifier.fillMaxSize(), back = Color.Transparent, align = Alignment.TopCenter) }
     val bg = Ink.bg
-    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to bg.copy(alpha = 0.35f), 0.3f to Color.Transparent, 0.55f to bg.copy(alpha = 0.25f), 1f to bg)))
+    Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to bg.copy(alpha = 0.35f), 0.3f to Color.Transparent, 0.55f to bg.copy(alpha = 0.25f), 0.96f to bg, 1f to bg)))
     if (TV) { val l = listOf(bg, bg.copy(alpha = 0.72f), Color.Transparent); Box(Modifier.fillMaxSize().background(Brush.horizontalGradient(if (Prefs.lang == "ar") l.reversed() else l))) }
 }
 

@@ -134,7 +134,7 @@ private enum class Open { NONE, SUBS, AUDIO, SPEED, SOURCES, PARTY, SYNC, LOOK }
     when (open) {
         Open.NONE -> {}
         Open.SUBS -> SubPanel(m, close, { open = Open.SYNC }, { open = Open.LOOK })
-        Open.AUDIO -> Panel(L("الصوت", "Audio"), close) { val l = m.tracks.filter { !it.sub }; items(l.size) { n -> Pick(l[n].label, l[n].on, first = l[n].on) { m.hear(l[n]); close() } } }
+        Open.AUDIO -> Panel(L("الصوت", "Audio"), close) { val l = m.tracks.filter { !it.sub }; if (l.isEmpty()) item { Empty(L("ما فيه مسارات صوت الآن", "No audio tracks yet")) }; items(l.size) { n -> Pick(l[n].label, l[n].on, first = l[n].on) { m.hear(l[n]); close() } } }
         Open.SPEED -> Panel(L("السرعة", "Speed"), close, 300.dp) { val l = listOf(0.5, 0.75, 1.0, 1.25, 1.5, 2.0); items(l.size) { n -> Pick("${l[n].toString().removeSuffix(".0")}×", m.speed == l[n], first = m.speed == l[n]) { m.run(l[n]); close() } } }
         Open.SOURCES -> SourcesPanel(m.play.item.type, m.play.video, m.play.item.drawn, m.source, close) { m.choose(it); close() }
         Open.PARTY -> PartyPanel(close)

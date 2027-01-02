@@ -15,6 +15,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.focusGroup
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -50,6 +51,12 @@ class Main : ComponentActivity() {
         setContent { Root() }
         if (BuildConfig.PROBE && b == null) Probe.run(intent)
     }
+    /** Back is always one step back, also when the remote stands on something. */
+    override fun dispatchKeyEvent(e: android.view.KeyEvent): Boolean {
+        if (!TV || e.keyCode != android.view.KeyEvent.KEYCODE_BACK) return super.dispatchKeyEvent(e)
+        if (e.action == android.view.KeyEvent.ACTION_UP && !e.isCanceled) onBackPressedDispatcher.onBackPressed()
+        return true
+    }
     override fun onNewIntent(i: android.content.Intent) { super.onNewIntent(i); if (BuildConfig.PROBE) Probe.run(i) }
     override fun onResume() { super.onResume(); Party.wake(); Ui.launch { Store.refresh() } }
     /** There is nobody to see it behind other apps. */
@@ -75,7 +82,7 @@ fun hideBars(w: android.view.Window, v: android.view.View) = WindowCompat.getIns
                 Box(Modifier.weight(1f).fillMaxHeight()) { CompositionLocalProvider(LocalPage provides page) { key(page.id) {
                     val a = remember { Animatable(0f) }; LaunchedEffect(Unit) { a.animateTo(1f, tween(220, easing = FastOutSlowInEasing)) }
                     val turn = if (way == LayoutDirection.Rtl) -1 else 1; val deep = Nav.stack.isNotEmpty()
-                    Box(Modifier.fillMaxSize().graphicsLayer { alpha = a.value; translationX = if (deep && !TV) (1 - a.value) * 28.dp.toPx() * turn else 0f }.focusGroup()) { holder.SaveableStateProvider(page.id) { page.body() } }
+                    Box(Modifier.fillMaxSize().graphicsLayer { alpha = a.value; translationX = if (deep && !TV) (1 - a.value) * 28.dp.toPx() * turn else 0f }.focusGroup()) { if (TV) Anchor(page); holder.SaveableStateProvider(page.id) { page.body() } }
                 } } }
             }
             if (!TV && Nav.stack.isEmpty()) Bar(Modifier.align(Alignment.BottomCenter))
@@ -83,9 +90,15 @@ fun hideBars(w: android.view.Window, v: android.view.View) = WindowCompat.getIns
         }
     }
 }
+/** Holds the light until what should have it is there; without it the system picks something by itself. */
+@Composable private fun Anchor(page: Page) {
+    val f = remember { FocusRequester() }
+    Box(Modifier.size(1.dp).focusRequester(f).focusable())
+    LaunchedEffect(page, page.want) { withFrameNanos { }; if (page.want) runCatching { f.requestFocus() } }
+}
 private val icons: List<ImageVector> = listOf(Icons.Rounded.Home, Icons.Rounded.Search, Icons.Rounded.VideoLibrary, Icons.Rounded.Settings)
 private fun names() = listOf(L("الرئيسية", "Home"), L("بحث", "Search"), L("مكتبتي", "Library"), L("الإعدادات", "Settings"))
-private fun open(n: Int) { Nav.stack.clear(); Nav.tab = n }
+private fun open(n: Int) { Nav.stack.clear(); Nav.tab = n; Nav.relight() }
 
 /** The phone's tabs: a strip of glass that floats over the page. */
 @Composable private fun Bar(mod: Modifier) {
