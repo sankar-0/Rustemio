@@ -4,7 +4,7 @@ plugins { id("com.android.application"); id("org.jetbrains.kotlin.plugin.compose
 val probe = providers.gradleProperty("probe").isPresent
 android {
     namespace = "io.github.sankar0.rustemio"
-    compileSdk = 37
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
     defaultConfig {
         applicationId = "io.github.sankar0.rustemio"
         minSdk = 24

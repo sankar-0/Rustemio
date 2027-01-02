@@ -29,6 +29,9 @@ const call = async (method, url, json, raw) => {
   const api = `https://api.github.com/repos/${repo}`;
   if (!await call('GET', api)) die(`${repo} does not exist or this account cannot see it`);
   if (await call('GET', `${api}/releases/tags/v${ver}`)) die(`v${ver} is already published: raise the version in Cargo.toml`);
+  // The code for televisions leads to releases/latest/download/Rustemio.apk, so the newest release always has to have it.
+  const last = await call('GET', `${api}/releases/latest`);
+  if (last?.assets.some(a => a.name === 'Rustemio.apk') && !more.some(f => f.name === 'Rustemio.apk')) die('the last release has Rustemio.apk and this one would not: give dist/Rustemio.apk as well');
   // A draft first, so nobody is offered a release whose file is still on its way.
   const rel = await call('POST', `${api}/releases`, { tag_name: `v${ver}`, name: `Rustemio ${ver}`, body, draft: true, prerelease: ver.includes('-') });
   if (!rel) die('the release could not be created');
