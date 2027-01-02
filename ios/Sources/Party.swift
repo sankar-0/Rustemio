@@ -36,7 +36,7 @@ private struct Packet: Codable {
     struct Said: Identifiable { let id = UUID(); let by: UInt64, name: String, text: String, at: Double, no: UInt64 }
     final class Room {
         let code: String, me: UInt64
-        var line: Line?, seal: Seal?, st = PartyState(), anchor = 0.0, run = false, here = PartyHere.away, opener = false, joining: Double?
+        var line: Line?, seal: Seal?, st = PartyState(), anchor = 0.0, run = false, here = PartyHere.away, opener = false, joining: Double?, was = false, owed = false, lost = false, idle: Double?
         var last: PartyMedia?, members: [Member] = [], seqs: [UInt64: UInt64] = [:], seq: UInt64 = 0, sent = 0.0, flying: [(UInt64, Double)] = []
         var rtt = 0.0, heard: Double?, since = Party.now, pushed = 0.0, sought = 0.0, nudge = 1.0, chat: [Said] = [], unread = 0, mine: [(UInt64, String, Double)] = []
         init(_ c: String, _ m: UInt64) { code = c; me = m; anchor = Party.now }
@@ -50,6 +50,13 @@ private struct Packet: Codable {
             let on = members.filter { $0.here == .watching }.map(\.id) + (here == .watching ? [me] : [])
             return on.contains(st.host) ? st.host : on.min()
         }
+        /// Nobody has the title open: it is over at once for whoever closes it last, and after a while for the others.
+        func over(_ open: Bool) -> Bool {
+            guard st.media != nil, !open, joining == nil, members.allSatisfy({ $0.here == .away }) else { idle = nil; return false }
+            let since = idle ?? Party.now; idle = since
+            return may(me) && Party.now - since > (was ? 1.5 : 20)
+        }
+        func clear() { st.media = nil; st.src = nil; st.play = true; st.past = []; opener = false; was = false; idle = nil; owed = false; set(at: 0) }
         var linked: Bool { heard.map { Party.now - $0 < 9 } ?? false }
     }
     nonisolated static var now: Double { ProcessInfo.processInfo.systemUptime }
@@ -199,13 +206,15 @@ private struct Packet: Codable {
             let old = r.st, was = r.at
             r.st = st; r.set(at: pos); r.opener = false
             let other = st.media != nil && !(old.media.map { $0.same(st.media) } ?? false)
-            if old.rev > 0, let n = r.members.first(where: { $0.id == st.by })?.name {
+            if old.rev > 0, st.media != nil, let n = r.members.first(where: { $0.id == st.by })?.name {
                 if other { say(L("\(n) شغّل \(st.media!.title)", "\(n) started \(st.media!.title)")) }
                 else if old.play != st.play { say(st.play ? L("\(n) كمّل", "\(n) resumed") : L("\(n) وقّف", "\(n) paused")) }
                 else if abs(pos - was) > 3, old.speed == st.speed, old.past == st.past, old.lock == st.lock { say(L("\(n) انتقل إلى \(PlayerView.time(pos))", "\(n) jumped to \(PlayerView.time(pos))")) }
             }
-            if other { follow() }
+            if other || st.media == nil { r.owed = other; r.was = false; r.idle = nil; r.lost = !other && r.last != nil && r.last == old.media }
         } else if st.rev == r.st.rev, st.by == r.st.by, p.here == .watching, r.leader == p.id, p.run == r.run, abs(pos - r.at) > 0.05 { r.set(at: pos) }
+        // A room keeps what was last watched in it: somebody who comes in later is only taken along when it is still on.
+        if p.here != .away, r.owed { r.owed = false; follow() }
         if fresh { if now - r.since > 3 { say(L("\(name) دخل الغرفة", "\(name) joined the party")) }; send() }
     }
 
@@ -214,10 +223,11 @@ private struct Packet: Codable {
         let now = Self.now
         if !note.isEmpty, now - noted > 4 { note = "" }
         let n = r.members.count; r.members.removeAll { now - $0.seen > 12 }; if r.members.count != n { dirty() }
-        let cur = media, on = on
+        let cur = media, on = on, failed = player.map { !$0.error.isEmpty } ?? false
+        if on { r.was = true }
         // Something else was opened here: the room goes along.
-        if let cur, !cur.same(r.last) {
-            r.last = cur
+        if let cur, !cur.same(r.last) || (r.lost && !failed && r.may(r.me)) {
+            r.last = cur; r.lost = false
             if !on && r.joining == nil {
                 if r.may(r.me) {
                     r.st.media = cur; r.st.play = true; r.opener = true; r.st.past = []; r.st.src = nil; r.set(at: 0); r.here = .busy
@@ -227,6 +237,7 @@ private struct Packet: Codable {
             }
         }
         if cur == nil { r.last = nil }
+        if r.over(on) { r.clear(); changed(); return }
         if on || r.joining.map({ now - $0 > 60 }) ?? false { r.joining = nil }
         var here = PartyHere.away
         if let p = player, on { here = !p.error.isEmpty ? .away : !p.shown || p.waiting ? .busy : .watching } else if r.joining != nil { here = .busy }

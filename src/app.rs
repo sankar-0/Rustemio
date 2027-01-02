@@ -218,7 +218,7 @@ type Slider = (R, Rc<dyn Fn(&mut App, f32, bool)>);
 pub type Job = Box<dyn FnOnce(&mut App) + Send>;
 
 pub struct App {
-    pub party: Option<crate::party::Room>, pub party_asked: bool, pub party_invite_open: bool, pub face: Option<usize>, pub web_party: Option<crate::webparty::WebParty>,
+    pub party: Option<crate::party::Room>, pub party_asked: bool, pub party_shut: bool, pub party_invite_open: bool, pub face: Option<usize>, pub web_party: Option<crate::webparty::WebParty>,
     pub addons: crate::addons::Store,
     pub discord: crate::discord::Discord, pub discord_last: Option<crate::discord::Presence>,
     /// The letter of a key that opened a field does not go into it.
@@ -429,7 +429,7 @@ impl App {
                 (Field::ProfileName, if !cfg.profile_name.is_empty() { cfg.profile_name.clone() } else { cfg.party_name.clone() }),
             ]), hits: vec![], sliders: vec![], drag: None, clip: vec![],
             anims: HashMap::new(), scrolls: HashMap::new(), dt: 0.016, last: now, t0: now, animating: false, dirty: true, in_modal: false,
-            party: None, party_asked: false, party_invite_open: false, face: None, web_party: None, addons: Default::default(), discord: crate::discord::Discord::new(), discord_last: None, eat: false, hover_card: None, card_seen: false,
+            party: None, party_asked: false, party_shut: false, party_invite_open: false, face: None, web_party: None, addons: Default::default(), discord: crate::discord::Discord::new(), discord_last: None, eat: false, hover_card: None, card_seen: false,
             rows: vec![], ar_rows: vec![], cont: Default::default(), search_rows: vec![], found: vec![], story: vec![], story_on: 0, story_first: false, looking: false, art_at: None, query: String::new(), search_at: None,
             disc: Default::default(), lib: Default::default(), det: Det::default(), season: 1, show_src: false,
             hero: 0, hero_at: now, addons_seen: vec![], toasts: vec![], turn: None, sweep: None, up: Default::default(), login: Login::default(), warm_home: false, sorted: None, no_cursor: false, studio: false, studio_tab: 0, studio_more: false, studio_len: 0., undo: vec![], in_studio: false, mood: [0.; 3], mood_k: 0., mood_want: None, seen_page: (Page::Home, String::new()), page_at: now, over: vec![], over_sent: String::new(), over_at: now, film_glass: None, revived: None, src_over: None, swaps: None, warms: vec![], still: (-1., -1.), still_at: now, tx, jobs, link_poll: None, fullscreen: None, active: true, addons_tab: 1, quit: false, set_tab: 7, want_full: false, full_ours: false, sure: false, last_hash: None, cfg,

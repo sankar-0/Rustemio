@@ -53,6 +53,12 @@ pub struct Room {
     joining: Option<Instant>,
     /// Waiting for the source the others have, and whether that is what plays here.
     pending: bool, shared: bool,
+    /// The room's title was open here, and since when nobody has it open any more.
+    was: bool, idle: Option<Instant>,
+    /// Told of a title by someone who does not have it open: it is opened once there is a member who does.
+    owed: bool,
+    /// The room ended the title while it was being opened or played here: then it is this member's to start again.
+    lost: bool,
     last: Option<Media>, members: Vec<Member>, seqs: HashMap<u64, u64>, seq: u64, sent: Instant, flying: Vec<(u64, Instant)>,
     rtt: f64, heard: Option<Instant>, since: Instant, pushed: Instant, sought: Instant, nudge: f64,
     pub chat: Vec<Said>, pub unread: usize, mine: Vec<(u64, String, Instant)>,
@@ -85,6 +91,20 @@ impl Room {
     fn leader(&self) -> Option<u64> {
         let on = self.members.iter().filter(|m| m.here == Here::Watching).map(|m| m.id).chain((self.here == Here::Watching).then_some(self.me));
         on.min_by_key(|i| (*i != self.st.host, *i))
+    }
+    /// Nobody has the title open. Whoever closes it last ends it for the room at once; where that one just vanished, the
+    /// others do so after a while.
+    fn over(&mut self, open: bool) -> bool {
+        let idle = self.st.media.is_some() && !open && self.joining.is_none() && self.members.iter().all(|m| m.here == Here::Away);
+        if !idle { self.idle = None; return false }
+        let since = *self.idle.get_or_insert_with(Instant::now);
+        self.may(self.me) && since.elapsed().as_millis() > if self.was { 1500 } else { 20_000 }
+    }
+    fn clear(&mut self) {
+        (self.st.media, self.st.src, self.st.play) = (None, None, true);
+        self.st.past.clear();
+        (self.opener, self.was, self.idle, self.owed, self.pending, self.shared) = (false, false, None, false, false, false);
+        self.set_at(0.);
     }
     pub fn linked(&self) -> bool { self.heard.is_some_and(|t| t.elapsed().as_secs() < 9) }
     fn send(&mut self, name: &str, avatar: u8, avatar_url: &str, bye: bool) {
@@ -123,7 +143,7 @@ impl App {
         // Whoever opens a room while watching brings the film along.
         if new && let Some(p) = &self.pl && cur.is_some() { (st.media, st.pos, st.play, st.speed) = (cur.clone(), p.place(), !p.paused || p.phase != Phase::Playing, p.speed); st.src = p.source().map(Share::of); }
         let opener = st.media.is_some() && self.pl.as_ref().is_some_and(|p| p.phase != Phase::Playing);
-        self.party = Some(Room { code: code.clone(), me, no, line: None, seal: None, st, anchor: now, run: false, here: Here::Away, opener, joining: None, pending: false, shared: false, last: cur, members: vec![], seqs: HashMap::new(), seq: 0, sent: now, flying: vec![], rtt: 0.2, heard: None, since: now, pushed: now, sought: now, nudge: 1., chat: vec![], unread: 0, mine: vec![] });
+        self.party = Some(Room { code: code.clone(), me, no, line: None, seal: None, st, anchor: now, run: false, here: Here::Away, opener, joining: None, pending: false, shared: false, was: false, idle: None, owed: false, lost: false, last: cur, members: vec![], seqs: HashMap::new(), seq: 0, sent: now, flying: vec![], rtt: 0.2, heard: None, since: now, pushed: now, sought: now, nudge: 1., chat: vec![], unread: 0, mine: vec![] });
         let tx = self.tx.clone();
         self.spawn(async move {
             let seal = tokio::task::spawn_blocking(move || Seal::new(&code)).await.ok().flatten();
@@ -214,6 +234,7 @@ impl App {
         let Some(m) = self.party.as_ref().and_then(|r| r.st.media.clone()) else { return };
         if self.party_on() { return }
         self.close_player();
+        eprintln!("party: follows {}", m.title);
         self.modal = Modal::None;
         if let Some(r) = &mut self.party { (r.joining, r.last, r.opener) = (Some(Instant::now()), Some(m.clone()), false); (r.pending, r.shared) = (self.cfg.party_same, false); }
         self.open(&m.ty, &m.id, Some(m.video), !self.cfg.party_same);
@@ -297,15 +318,17 @@ impl App {
             let by = r.name_of(r.st.by);
             let other = r.st.media.as_ref().is_some_and(|m| old.media.as_ref().is_none_or(|o| !o.same(m)));
             if let Some(n) = by.filter(|_| old.rev > 0) {
-                note = if other { let t = r.st.media.as_ref().unwrap().title.clone(); Some(pick(format!("{n} شغّل {t}"), format!("{n} started {t}"))) }
+                note = if r.st.media.is_none() { None } else if other { let t = r.st.media.as_ref().unwrap().title.clone(); Some(pick(format!("{n} شغّل {t}"), format!("{n} started {t}"))) }
                     else if old.play != r.st.play { Some(if r.st.play { pick(format!("{n} كمّل"), format!("{n} resumed")) } else { pick(format!("{n} وقّف"), format!("{n} paused")) }) }
                     else if (r.st.pos - old.pos).abs() > 3. && r.st.speed == old.speed && (r.st.pos - (old.pos + if r.run { r.anchor.elapsed().as_secs_f64() } else { 0. })).abs() > 3. && r.st.past == old.past && r.st.lock == old.lock { let c = crate::player::clock(pos); Some(pick(format!("{n} انتقل إلى {c}"), format!("{n} jumped to {c}"))) }
                     else { None };
             }
             // The one who opened it had to take another source.
             else if self.cfg.party_same && r.st.src.is_some() && r.st.src != old.src && r.st.by != r.me { (r.pending, r.joining) = (true, Some(Instant::now())); }
-            if other { self.party_follow(); }
+            if other || self.party.as_ref().is_some_and(|r| r.st.media.is_none()) { let r = self.party.as_mut().unwrap(); (r.owed, r.was, r.idle, r.lost) = (other, false, None, !other && r.last.is_some() && r.last == old.media); }
         } else if (st.rev, st.by) == (r.st.rev, r.st.by) && p.here == Here::Watching && r.leader() == Some(p.id) && p.run == r.run && (pos - r.at()).abs() > 0.05 { r.set_at(pos); }
+        // A room keeps what was last watched in it: somebody who comes in later is only taken along when it is still on.
+        if p.here != Here::Away && self.party.as_mut().is_some_and(|r| std::mem::take(&mut r.owed)) { self.party_follow(); }
         if let Some(n) = note { self.say(n); }
         if fresh { if self.party.as_ref().is_some_and(|r| r.since.elapsed().as_secs() > 3) { self.say(pick(format!("{name} دخل الغرفة"), format!("{name} joined the party"))); } self.party_send(); }
     }
@@ -313,14 +336,20 @@ impl App {
     pub fn party_tick(&mut self) {
         // For measuring: RUSTEMIO_PARTY="new" opens a room, a code enters one.
         if self.t0.elapsed().as_millis() > 1500 && !std::mem::replace(&mut self.party_asked, true) && let Ok(c) = std::env::var("RUSTEMIO_PARTY") { self.party_start(relay::find_code(&c)); if let Some(r) = &self.party { eprintln!("party code {}", r.code); } }
+        // RUSTEMIO_CLOSE="30" closes the player after that many seconds.
+        if self.pl.is_some() && !self.party_shut && std::env::var("RUSTEMIO_CLOSE").ok().and_then(|s| s.parse().ok()).is_some_and(|s| self.t0.elapsed().as_secs() > s) { self.party_shut = true; eprintln!("party: closed here"); self.close_player(); }
         if self.party.is_none() { return }
         if !self.cfg.party { return self.party_leave() }
         let (cur, on) = (self.party_media(), self.party_on());
+        let failed = self.pl.as_ref().is_some_and(|p| matches!(p.phase, Phase::Failed(_)));
+        let open = self.pl.is_some();
         let r = self.party.as_mut().unwrap();
+        if on { r.was = true; }
         r.members.retain(|m| m.seen.elapsed().as_secs() < 12);
         // Something else was opened here: the room goes along.
-        if cur.is_some() && !cur.as_ref().zip(r.last.as_ref()).is_some_and(|(a, b)| a.same(b)) {
+        if cur.is_some() && (r.lost && !failed && r.may(r.me) || !cur.as_ref().zip(r.last.as_ref()).is_some_and(|(a, b)| a.same(b))) {
             r.last = cur.clone();
+            r.lost = false;
             if !on && r.joining.is_none() {
                 if r.may(r.me) {
                     (r.st.media, r.st.play, r.opener) = (cur, true, true);
@@ -335,6 +364,7 @@ impl App {
             }
         }
         if cur.is_none() { r.last = None; }
+        if r.over(open && (on || cur.is_none())) { eprintln!("party: the title is over"); r.clear(); self.party_changed(); return }
         if r.pending { return self.party_source() }
         // What the others have does not come in here.
         if on && r.shared && let Some(p) = &self.pl {
@@ -741,7 +771,7 @@ mod tests {
     fn st(rev: u64, by: u64) -> State { State { rev, by, media: None, src: None, play: true, pos: 0., speed: 1., host: 1, lock: false, past: vec![] } }
     fn room(me: u64, members: &[(u64, Here)]) -> Room {
         let now = Instant::now();
-        Room { code: String::new(), me, no: 0, line: None, seal: None, st: st(1, 1), anchor: now, run: false, here: Here::Watching, opener: false, joining: None, pending: false, shared: false, last: None,
+        Room { code: String::new(), me, no: 0, line: None, seal: None, st: st(1, 1), anchor: now, run: false, here: Here::Watching, opener: false, joining: None, pending: false, shared: false, was: false, idle: None, owed: false, lost: false, last: None,
             members: members.iter().map(|m| Member { id: m.0, name: m.0.to_string(), avatar: 0, avatar_url: String::new(), here: m.1, seen: now }).collect(), seqs: HashMap::new(), seq: 0, sent: now, flying: vec![], rtt: 0., heard: None, since: now, pushed: now, sought: now, nudge: 1., chat: vec![], unread: 0, mine: vec![] }
     }
     #[test]
@@ -762,6 +792,31 @@ mod tests {
         // Once the host is gone the others are free again.
         r.members.remove(0);
         assert!(r.may(5));
+    }
+    #[test]
+    fn a_title_everyone_has_left_is_over() {
+        let long = |r: &mut Room, s: u64| r.idle = Some(Instant::now() - std::time::Duration::from_secs(s));
+        let mut r = room(5, &[(1, Here::Watching)]);
+        r.st.media = Some(Media::default());
+        r.was = true;
+        long(&mut r, 99);
+        // Somebody is still watching, and then it is still open here.
+        assert!(!r.over(false) && r.idle.is_none());
+        r.members[0].here = Here::Away;
+        long(&mut r, 99);
+        assert!(!r.over(true) && !r.over(false));
+        long(&mut r, 3);
+        assert!(r.over(false));
+        // One who never had it open leaves the others time to come back.
+        r.was = false;
+        assert!(!r.over(false));
+        long(&mut r, 30);
+        assert!(r.over(false));
+        r.st.lock = true;
+        r.members[0].id = r.st.host;
+        assert!(!r.over(false));
+        r.clear();
+        assert!(r.st.media.is_none() && !r.over(false));
     }
     #[test]
     fn pace_settles() {
