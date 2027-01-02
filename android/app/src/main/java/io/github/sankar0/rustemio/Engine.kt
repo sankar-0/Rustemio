@@ -29,14 +29,17 @@ object Engine {
     suspend fun ask(what: String, body: JSONObject, timeout: Double = 30.0): J? = address()?.let { Net.post("$it/$what", body, timeout) }
     suspend fun about(what: String, vararg body: Pair<String, Any?>): J? = ask(what, json(*body).put("en", Prefs.lang != "ar"), 40.0)
 
-    suspend fun open(s: Source): Ready {
+    /** The player whose film it is: one that is on its way out does not take the film from the next. */
+    private var whose: Any? = null
+    suspend fun open(s: Source, who: Any): Ready {
+        whose = who
         val net = app.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         if (!Prefs.cellular && net.isActiveNetworkMetered) throw Trouble(L("التورنت مسموح على الواي فاي بس، تقدر تغيّرها من الإعدادات", "Torrents are for Wi-Fi only; Settings can change that"))
         val n = ++turn; val path = s.url.removePrefix("torrent:"); val hash = path.substringBefore('?')
         val b = address() ?: throw Trouble(L("محرك التورنت ما اشتغل", "The torrent engine did not start"))
         val j = Net.get("$b/open/$hash?turn=$n&${path.substringAfter('?', "")}", 70.0, true) ?: throw Trouble(L("ما لقينا أحد يعطينا هذا التورنت", "Nobody is giving this torrent"))
         // The system keeps a little for itself.
-        if (j["size"].d > app.cacheDir.usableSpace - 400e6) { close(); throw Trouble(L("مساحة الجهاز ما تكفي هذا المصدر", "There is no room on this device for this source")) }
+        if (j["size"].d > app.cacheDir.usableSpace - 400e6) { close(who); throw Trouble(L("مساحة الجهاز ما تكفي هذا المصدر", "There is no room on this device for this source")) }
         return Ready("$b/play/$hash/${j["file"].i}", j["name"].s, j["size"].d)
     }
     /** How it is coming along, in a few words. */
@@ -45,5 +48,6 @@ object Engine {
         if (j["state"].s == "looking") return L("ندوّر أحد عنده الفيلم…", "Looking for people who have it…")
         return "${j["peers"].i}${L(" متصل", " connected")}  ·  \u2066${String.format(Locale.ROOT, "%.1f MB/s", j["speed"].d)}\u2069"
     }
-    fun close() { val n = ++turn; if (base != null) Ui.launch { address()?.let { Net.get("$it/only/${"0".repeat(40)}?turn=$n", 10.0, true) } } }
+    fun take(who: Any) { whose = who; close(who) }
+    fun close(who: Any) { if (whose !== who) return; val n = ++turn; if (base != null) Ui.launch { address()?.let { Net.get("$it/only/${"0".repeat(40)}?turn=$n", 10.0, true) } } }
 }

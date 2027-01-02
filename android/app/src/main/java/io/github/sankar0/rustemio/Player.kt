@@ -176,9 +176,9 @@ class PlayerModel(first: Stage.Play) : Player.Listener {
             exo.stop(); exo.clearMediaItems()
             opening = Ui.launch {
                 launch { while (isActive) { val w = Engine.words(s); note = if (shown && !waiting) "" else w; delay(1000) } }
-                try { val r = Engine.open(s); film = r.url; load(r.url, emptyMap(), place, true) } catch (e: Engine.Trouble) { next(e.message ?: "") }
+                try { val r = Engine.open(s, this@PlayerModel); film = r.url; load(r.url, emptyMap(), place, true) } catch (e: Engine.Trouble) { next(e.message ?: "") }
             }
-        } else { Engine.close(); load(s.url, s.headers, place, false) }
+        } else { Engine.take(this); load(s.url, s.headers, place, false) }
         guardian?.cancel()
         guardian = Ui.launch { delay(if (s.torrent) 45_000 else 20_000); if (!shown && !own) next(L("المصدر ما يرد", "The source does not answer")) }
         fetching?.cancel()
@@ -357,6 +357,6 @@ class PlayerModel(first: Stage.Play) : Player.Listener {
     fun close() {
         keep(); work?.cancel(); stopAI(); if (Party.player === this) Party.player = null
         listOf(marking, choosing, guardian, fetching, opening, ticking).forEach { it?.cancel() }
-        exo.removeListener(this); exo.release(); Engine.close()
+        exo.removeListener(this); exo.release(); Engine.close(this)
     }
 }

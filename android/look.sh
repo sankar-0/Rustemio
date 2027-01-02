@@ -8,7 +8,7 @@ snap() { adb exec-out screencap -p > "shots/$1.png"; }
 key() { for k in "$@"; do adb shell input keyevent "$k"; sleep 0.7; done; }
 shot() { # name, seconds, extras
   local n=$1 s=$2; shift 2
-  adb shell am start -n $ID/.Main "$@" > /dev/null; sleep "$s"; snap "$n"
+  adb shell am start -n $ID/.Main "$@" > /dev/null; sleep "$s"; [ $TV ] || adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null; snap "$n"
   adb shell pidof $ID > /dev/null || { echo "$n: the app is gone"; touch shots/FAILED; }
 }
 if [ "$1" = pages ]; then

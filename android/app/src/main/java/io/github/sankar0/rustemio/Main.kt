@@ -98,7 +98,7 @@ fun hideBars(w: android.view.Window, v: android.view.View) = WindowCompat.getIns
 /** Holds the light until what should have it is there; without it the system picks something by itself. */
 @Composable private fun Anchor(page: Page) {
     val f = remember { FocusRequester() }
-    Box(Modifier.size(1.dp).focusRequester(f).focusable())
+    Box(Modifier.size(1.dp).focusRequester(f).focusable(page.want))
     LaunchedEffect(page, page.want) { withFrameNanos { }; if (page.want) runCatching { f.requestFocus() } }
 }
 private val icons: List<ImageVector> = listOf(Icons.Rounded.Home, Icons.Rounded.Search, Icons.Rounded.VideoLibrary, Icons.Rounded.Settings)
