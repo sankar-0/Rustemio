@@ -190,7 +190,7 @@ private class TvTop { var n by mutableIntStateOf(0); var down by mutableStateOf(
                     TitleArt(a?.name?.ifEmpty { null } ?: i.name, a?.logo?.ifEmpty { null } ?: i.logo, if (top.down) 72.dp else 128.dp, if (top.down) 270.dp else 400.dp, true)
                     Facts(i.year, i.rating, (a?.genres?.ifEmpty { null } ?: i.genres).take(3))
                     T(a?.desc?.ifEmpty { null } ?: i.desc, 15, color = Color.White.copy(alpha = 0.84f), lines = if (top.down) 2 else 3, tall = 1.45f)
-                    if (!top.down && head != null) Row(Modifier.padding(6.dp), Arrangement.spacedBy(12.dp)) {
+                    if (!top.down && head != null) Row(Modifier.padding(6.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
                         MainPill(L("شاهد", "Watch"), Icons.Rounded.PlayArrow, key = "hero", first = true) { watch(head) }
                         GlassPill(L("التفاصيل", "Details"), key = "details") { openTitle(head) }
                     }
