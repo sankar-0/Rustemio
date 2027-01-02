@@ -1,3 +1,4 @@
+import CoreText
 import SwiftUI
 import Security
 
@@ -157,6 +158,36 @@ enum Ink {
     static var bg: Color { themes.first { $0.0 == Prefs.shared.theme }?.3 ?? themes[0].3 }
     static let card = Color.white.opacity(0.07)
     static let dim = Color.white.opacity(0.6)
+
+    /// Thmanyah, in which Arabic is written. It is put into the app after it is built; without it the phone's own stands in.
+    private static let faces: [String] = ["medium", "bold", "black"].compactMap { w in
+        guard let u = Bundle.main.url(forResource: w, withExtension: "otf", subdirectory: "fonts") else { return nil }
+        CTFontManagerRegisterFontsForURL(u as CFURL, .process, nil)
+        guard let d = (CTFontManagerCreateFontDescriptorsFromURL(u as CFURL) as? [CTFontDescriptor])?.first else { return nil }
+        return CTFontDescriptorCopyAttribute(d, kCTFontNameAttribute) as? String
+    }
+    static func face(_ w: Font.Weight) -> String? {
+        guard faces.count == 3 else { return nil }
+        return w == .heavy || w == .black ? faces[2] : w == .semibold || w == .bold ? faces[1] : faces[0]
+    }
+    static func f(_ s: Font.TextStyle, _ w: Font.Weight? = nil) -> Font {
+        let w = w ?? (s == .headline ? .semibold : .regular)
+        guard Prefs.shared.lang == "ar", let n = face(w) else { return .system(s).weight(w) }
+        let size: [Font.TextStyle: CGFloat] = [.largeTitle: 34, .title: 28, .title2: 22, .title3: 20, .headline: 17, .body: 17, .callout: 16, .subheadline: 15, .footnote: 13, .caption: 12, .caption2: 11]
+        return .custom(n, size: size[s] ?? 17, relativeTo: s)
+    }
+    static func f(size: CGFloat, _ w: Font.Weight) -> Font { Prefs.shared.lang == "ar" ? face(w).map { .custom($0, fixedSize: size) } ?? .system(size: size, weight: w) : .system(size: size, weight: w) }
+    /// The parts that the system draws: the names of pages, the tabs and the switches between lists.
+    static func dress() {
+        func a(_ size: CGFloat, _ w: Font.Weight) -> [NSAttributedString.Key: Any]? {
+            guard Prefs.shared.lang == "ar", let n = face(w), let f = UIFont(name: n, size: size) else { return nil }
+            return [.font: f]
+        }
+        UINavigationBar.appearance().titleTextAttributes = a(18, .bold)
+        UINavigationBar.appearance().largeTitleTextAttributes = a(34, .black)
+        UITabBarItem.appearance().setTitleTextAttributes(a(11, .bold), for: .normal)
+        UISegmentedControl.appearance().setTitleTextAttributes(a(14, .bold), for: .normal)
+    }
 }
 struct Glass<S: Shape>: ViewModifier {
     let shape: S

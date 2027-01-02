@@ -99,6 +99,10 @@ It works with Stremio add-ons, and with your Stremio account if you want your li
 
 The installer is not code signed, so Windows may warn about an unknown publisher. New versions show up inside the app, which checks each download against its published SHA-256 before running it. Turn the notice off, or beta versions on, in **Settings → Updates**.
 
+### Phones and televisions with Android
+
+One file for both: [**Rustemio.apk**](https://github.com/sankar-0/Rustemio/releases/latest/download/Rustemio.apk), for Android 7 or later. On a television, enter that link in the Downloader app; on a phone, open it and allow the browser to install apps. It plays torrents and direct links by itself, follows the remote, and joins the same watch parties. To update, install the newest file over the old one.
+
 ## Shortcuts
 
 | Key | Action | Key | Action |

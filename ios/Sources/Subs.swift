@@ -22,7 +22,7 @@ struct Cue: Equatable {
 /// How subtitles look. They are drawn by the app, so every kind looks the same.
 enum Look {
     static let colors: [(String, String, Color)] = [("أبيض", "White", .white), ("أصفر", "Yellow", Color(red: 1, green: 0.88, blue: 0.3)), ("رمادي", "Grey", Color(white: 0.78)), ("سماوي", "Cyan", Color(red: 0.55, green: 0.9, blue: 1)), ("أخضر", "Green", Color(red: 0.6, green: 1, blue: 0.62))]
-    static let fonts = ["", "Geeza Pro", "Damascus", "Al Nile", "Farah", "Baghdad", "Mishafi", "Avenir Next"]
+    static let fonts = ["", "thmanyah", "Geeza Pro", "Damascus", "Al Nile", "Farah", "Baghdad", "Mishafi", "Avenir Next"]
     private static var own: URL { Files.url("subtitle-font") }
     /// The user's own font is known to this app alone, and only while it runs.
     @discardableResult static func load() -> String? {
@@ -38,7 +38,8 @@ enum Look {
     }
     static func font(_ size: Double) -> Font {
         let n = Prefs.shared.subFont
-        return n.isEmpty ? .system(size: size, weight: .semibold) : .custom(n, fixedSize: size).weight(.semibold)
+        if n == "thmanyah", let f = Ink.face(.bold) { return .custom(f, fixedSize: size) }
+        return n.isEmpty || n == "thmanyah" ? .system(size: size, weight: .semibold) : .custom(n, fixedSize: size).weight(.semibold)
     }
 }
 struct SubText: View {
@@ -127,7 +128,7 @@ struct SyncSheet: View {
                     Section {
                         HStack(spacing: 8) {
                             step("−0.5", -0.5); step("−0.1", -0.1)
-                            VStack(spacing: 1) { Text(String(format: "%+.1f", m.delay)).font(.title3.weight(.heavy).monospacedDigit()).environment(\.layoutDirection, .leftToRight); Text(L("ثانية", "seconds")).font(.caption2).foregroundStyle(Ink.dim) }.frame(maxWidth: .infinity)
+                            VStack(spacing: 1) { Text(String(format: "%+.1f", m.delay)).font(Ink.f(.title3, .heavy).monospacedDigit()).environment(\.layoutDirection, .leftToRight); Text(L("ثانية", "seconds")).font(Ink.f(.caption2)).foregroundStyle(Ink.dim) }.frame(maxWidth: .infinity)
                             step("+0.1", 0.1); step("+0.5", 0.5)
                         }.environment(\.layoutDirection, .leftToRight)
                         HStack {
@@ -161,8 +162,8 @@ struct SyncSheet: View {
     private func row(_ c: Cue, _ near: Bool) -> some View {
         Button { m.lay(c, on: mark); dismiss() } label: {
             HStack(alignment: .top, spacing: 12) {
-                Text(PlayerView.time(c.at + m.delay)).font(.caption.weight(.bold).monospacedDigit()).foregroundStyle(Ink.dim).frame(width: 56, alignment: .leading)
-                Text(c.text.replacingOccurrences(of: "\n", with: " ")).font(.callout.weight(near ? .bold : .regular)).foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .leading)
+                Text(PlayerView.time(c.at + m.delay)).font(Ink.f(.caption, .bold).monospacedDigit()).foregroundStyle(Ink.dim).frame(width: 56, alignment: .leading)
+                Text(c.text.replacingOccurrences(of: "\n", with: " ")).font(Ink.f(.callout, near ? .bold : .regular)).foregroundStyle(.white).frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
@@ -171,7 +172,7 @@ struct SyncSheet: View {
         guard let n = m.syncLines.enumerated().min(by: { abs($0.element.at - t) < abs($1.element.at - t) })?.offset else { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { go.scrollTo(n, anchor: .center) }
     }
-    private func step(_ s: String, _ d: Double) -> some View { Button { m.shift(d) } label: { Text(s).font(.subheadline.weight(.bold).monospacedDigit()).frame(width: 54, height: 40).background(Color.white.opacity(0.1), in: Capsule()) }.buttonStyle(.borderless).foregroundStyle(.white) }
+    private func step(_ s: String, _ d: Double) -> some View { Button { m.shift(d) } label: { Text(s).font(Ink.f(.subheadline, .bold).monospacedDigit()).frame(width: 54, height: 40).background(Color.white.opacity(0.1), in: Capsule()) }.buttonStyle(.borderless).foregroundStyle(.white) }
 }
 
 /// Everything about subtitles that the user may set; opened from Settings and from the player.
@@ -181,6 +182,7 @@ struct SubSettings: View {
     @State private var word = ""
     @State private var asking = false
     @State private var font = false
+    @State private var brought = ""
     private static let langs = ["ara", "eng", "fre", "ger", "spa", "ita", "tur", "jpn", "kor", "hin", "urd", "ind"]
     var body: some View {
         List {
@@ -201,7 +203,7 @@ struct SubSettings: View {
                 if prefs.ai {
                     Picker(L("متى تشتغل", "When"), selection: $prefs.aiWhen) { Text(L("إذا ما فيه ترجمة عربية", "When there is no Arabic")).tag("none"); Text(L("دايم أول خيار", "Always first")).tag("always"); Text(L("بس إذا اخترتها", "Only when I pick it")).tag("never") }
                     SecureField(L("مفتاح Gemini (اختياري)", "Gemini key (optional)"), text: $key).textInputAutocapitalization(.never).autocorrectionDisabled().onSubmit { save() }
-                    HStack { Button(L("احفظ المفتاح", "Save the key")) { save() }.disabled(asking); Spacer(); if asking { ProgressView() } else { Text(word).font(.caption).foregroundStyle(Ink.dim) } }
+                    HStack { Button(L("احفظ المفتاح", "Save the key")) { save() }.disabled(asking); Spacer(); if asking { ProgressView() } else { Text(word).font(Ink.f(.caption)).foregroundStyle(Ink.dim) } }
                 }
             } footer: { Text(L("تترجم الترجمة الإنجليزية للعربي وأنت تتابع: جمل الترجمة تروح لقوقل، وما يروح معها شي عنك. بمفتاح Gemini حقك تصير أدق لأنها تفهم سياق الكلام، والمفتاح ينحفظ في جوالك بس.", "Turns the English subtitle into Arabic while you watch: its lines go to Google, and nothing about you goes with them. With your own Gemini key it follows the conversation; the key stays on this phone.")) }.listRowBackground(Ink.card)
             Section(L("الشكل", "Look")) {
@@ -211,10 +213,11 @@ struct SubSettings: View {
                 Picker(L("اللون", "Colour"), selection: $prefs.subColor) { ForEach(Look.colors.indices, id: \.self) { i in Text(L(Look.colors[i].0, Look.colors[i].1)).tag(i) } }
                 Toggle(L("خلفية غامقة", "Dark box"), isOn: $prefs.subBox)
                 Picker(L("الخط", "Font"), selection: $prefs.subFont) {
-                    ForEach(Look.fonts, id: \.self) { Text($0.isEmpty ? L("خط الجوال", "The phone's own") : $0).tag($0) }
+                    ForEach(Look.fonts, id: \.self) { Text($0.isEmpty ? L("خط الجوال", "The phone's own") : $0 == "thmanyah" ? L("ثمانية", "Thmanyah") : $0).tag($0) }
                     if !Look.fonts.contains(prefs.subFont) { Text(prefs.subFont).tag(prefs.subFont) }
                 }
                 Button { font = true } label: { Label(L("ارفع خط من عندك", "Use a font of your own"), systemImage: "textformat") }
+                if !brought.isEmpty { Text(brought).font(Ink.f(.footnote)).foregroundStyle(Ink.dim) }
                 Button(L("رجّع الشكل الافتراضي", "Back to the default look")) { prefs.subSize = 22; prefs.subPos = 22; prefs.subEdge = 1.5; prefs.subColor = 0; prefs.subBox = false; prefs.subFont = "" }
             }.listRowBackground(Ink.card)
         }
@@ -222,7 +225,13 @@ struct SubSettings: View {
         .scrollContentBackground(.hidden).background(Ink.bg.ignoresSafeArea())
         .navigationTitle(L("الترجمة", "Subtitles")).navigationBarTitleDisplayMode(.inline)
         .onAppear { key = Keychain.read("gemini") ?? "" }
-        .fileImporter(isPresented: $font, allowedContentTypes: [.font]) { r in if case .success(let u) = r { _ = Look.bring(u) } }
+        .sheet(isPresented: $font) {
+            FilePicker { u in
+                font = false
+                guard let u else { return }
+                brought = Look.bring(u) ? L("تم، الترجمة الآن بخط ", "Done. Subtitles now use ") + Prefs.shared.subFont : L("هذا الملف ما هو خط يقبله الآيفون. اختر ملف ttf أو otf، وإذا كان مضغوط zip فكّه أول من تطبيق الملفات.", "This is not a font that iPhone can use. Pick a ttf or otf file; open a zip in Files first.")
+            }.ignoresSafeArea()
+        }
     }
     private func slide(_ s: String, _ v: Binding<Double>, _ r: ClosedRange<Double>, _ step: Double = 1) -> some View { VStack(alignment: .leading, spacing: 2) { Text(s); Slider(value: v, in: r, step: step) } }
     private func save() {
@@ -236,4 +245,22 @@ struct SubSettings: View {
             asking = false
         }
     }
+}
+
+/// Files of the phone, of every kind and handed over as a copy: an app that is installed from outside the store is often refused the file itself.
+struct FilePicker: UIViewControllerRepresentable {
+    let done: (URL?) -> Void
+    final class Ear: NSObject, UIDocumentPickerDelegate {
+        let done: (URL?) -> Void
+        init(_ d: @escaping (URL?) -> Void) { done = d }
+        func documentPicker(_ c: UIDocumentPickerViewController, didPickDocumentsAt u: [URL]) { done(u.first) }
+        func documentPickerWasCancelled(_ c: UIDocumentPickerViewController) { done(nil) }
+    }
+    func makeCoordinator() -> Ear { Ear(done) }
+    func makeUIViewController(context: Context) -> UIDocumentPickerViewController {
+        let c = UIDocumentPickerViewController(forOpeningContentTypes: [.font, .data], asCopy: true)
+        c.delegate = context.coordinator
+        return c
+    }
+    func updateUIViewController(_ c: UIDocumentPickerViewController, context: Context) {}
 }

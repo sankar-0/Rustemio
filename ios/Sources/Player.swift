@@ -386,9 +386,9 @@ struct PlayerView: View {
                 if flash != 0 {
                     Image(systemName: flash > 0 ? "goforward.10" : "gobackward.10").font(.system(size: 40, weight: .bold)).position(x: g.size.width * (flash > 0 ? 0.8 : 0.2), y: g.size.height / 2).allowsHitTesting(false)
                 }
-                if !m.error.isEmpty { trouble } else if m.waiting { VStack(spacing: 14) { ProgressView().controlSize(.large).tint(.white); if !m.note.isEmpty { Text(m.note).font(.subheadline.weight(.semibold)).monospacedDigit().padding(.horizontal, 14).padding(.vertical, 8).glass(Capsule()) } }.allowsHitTesting(false) }
+                if !m.error.isEmpty { trouble } else if m.waiting { VStack(spacing: 14) { ProgressView().controlSize(.large).tint(.white); if !m.note.isEmpty { Text(m.note).font(Ink.f(.subheadline, .semibold)).monospacedDigit().padding(.horizontal, 14).padding(.vertical, 8).glass(Capsule()) } }.allowsHitTesting(false) }
                 if let w = waits { w }
-                if !m.aiNote.isEmpty, m.shown, m.error.isEmpty { VStack { Text(m.aiNote).font(.caption.weight(.semibold)).padding(.horizontal, 14).padding(.vertical, 8).glass(Capsule()); Spacer() }.padding(.top, 84).allowsHitTesting(false) }
+                if !m.aiNote.isEmpty, m.shown, m.error.isEmpty { VStack { Text(m.aiNote).font(Ink.f(.caption, .semibold)).padding(.horizontal, 14).padding(.vertical, 8).glass(Capsule()); Spacer() }.padding(.top, 84).allowsHitTesting(false) }
                 if bars || !m.error.isEmpty { controls.transition(.opacity) }
                 if m.error.isEmpty { onward }
             }
@@ -425,26 +425,26 @@ struct PlayerView: View {
     private var waits: AnyView? {
         guard party.on, m.shown, !m.waiting, let r = party.room, r.st.play, !r.opener, !r.waits.isEmpty else { return nil }
         return AnyView(VStack(spacing: 12) {
-            Text(L("ننتظر ", "Waiting for ") + r.waits.joined(separator: L("، ", ", "))).font(.headline)
-            Button { party.goOn() } label: { Text(L("كمّل بدون انتظار", "Go on without them")).font(.subheadline.weight(.bold)).padding(.horizontal, 18).padding(.vertical, 10).glass(Capsule()) }
+            Text(L("ننتظر ", "Waiting for ") + r.waits.joined(separator: L("، ", ", "))).font(Ink.f(.headline))
+            Button { party.goOn() } label: { Text(L("كمّل بدون انتظار", "Go on without them")).font(Ink.f(.subheadline, .bold)).padding(.horizontal, 18).padding(.vertical, 10).glass(Capsule()) }
         }.padding(.top, 190))
     }
     /// The last words of the others, for a few seconds.
     @ViewBuilder private var said: some View {
-        if let r = party.room, let c = r.chat.last, c.by != r.me, Party.now - c.at < 8 { Text(c.name + ": " + c.text).font(.subheadline.weight(.semibold)).lineLimit(3).padding(.horizontal, 16).padding(.vertical, 10).glass(RoundedRectangle(cornerRadius: 18)).padding(.leading, 54).padding(.bottom, 84).allowsHitTesting(false) }
+        if let r = party.room, let c = r.chat.last, c.by != r.me, Party.now - c.at < 8 { Text(c.name + ": " + c.text).font(Ink.f(.subheadline, .semibold)).lineLimit(3).padding(.horizontal, 16).padding(.vertical, 10).glass(RoundedRectangle(cornerRadius: 18)).padding(.leading, 54).padding(.bottom, 84).allowsHitTesting(false) }
     }
     /// Over the intro, and on to the next episode.
     @ViewBuilder private var onward: some View {
         if let s = m.skip { pill(s.label, "forward.fill") { m.seek(to: s.to) } } else if m.ending, let e = m.following { pill(L("الحلقة التالية", "Next episode"), "forward.end.fill") { m.go(e) } }
     }
     private func pill(_ s: String, _ i: String, _ go: @escaping () -> Void) -> some View {
-        VStack { Spacer(); HStack { Spacer(); Button(action: go) { Label(s, systemImage: i).font(.headline).foregroundStyle(.white).padding(.horizontal, 20).padding(.vertical, 13).glass(Capsule()) } } }.padding(.trailing, 56).padding(.bottom, 84)
+        VStack { Spacer(); HStack { Spacer(); Button(action: go) { Label(s, systemImage: i).font(Ink.f(.headline)).foregroundStyle(.white).padding(.horizontal, 20).padding(.vertical, 13).glass(Capsule()) } } }.padding(.trailing, 56).padding(.bottom, 84)
     }
     private var trouble: some View {
         VStack(spacing: 16) {
-            Image(systemName: "exclamationmark.triangle").font(.largeTitle)
+            Image(systemName: "exclamationmark.triangle").font(Ink.f(.largeTitle))
             Text(m.error).multilineTextAlignment(.center).frame(maxWidth: 420)
-            Button { sources = true } label: { Text(L("المصادر", "Sources")).font(.headline).padding(.horizontal, 26).padding(.vertical, 12).glass(Capsule()) }
+            Button { sources = true } label: { Text(L("المصادر", "Sources")).font(Ink.f(.headline)).padding(.horizontal, 26).padding(.vertical, 12).glass(Capsule()) }
         }.padding(30)
     }
     private func icon(_ s: String, _ name: String, size: CGFloat = 46, _ go: @escaping () -> Void) -> some View {
@@ -457,11 +457,11 @@ struct PlayerView: View {
             HStack(spacing: 12) {
                 icon("xmark", L("إغلاق", "Close")) { Stage.shared.play = nil }
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(m.play.item.name).font(.headline).lineLimit(1)
-                    Text([m.play.label, m.source.map { $0.res == 2160 ? "4K" : $0.res > 0 ? "\($0.res)p" : "" } ?? "", m.source?.addon ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")).font(.caption.weight(.semibold)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
+                    Text(m.play.item.name).font(Ink.f(.headline)).lineLimit(1)
+                    Text([m.play.label, m.source.map { $0.res == 2160 ? "4K" : $0.res > 0 ? "\($0.res)p" : "" } ?? "", m.source?.addon ?? ""].filter { !$0.isEmpty }.joined(separator: " · ")).font(Ink.f(.caption, .semibold)).foregroundStyle(.white.opacity(0.7)).lineLimit(1)
                 }
                 Spacer()
-                if prefs.party { icon("person.2.fill", L("نتابع سوا", "Watch together")) { room = true }.overlay(alignment: .topTrailing) { if let n = party.room?.unread, n > 0 { Text("\(n)").font(.caption2.bold()).padding(5).background(.red, in: Circle()) } } }
+                if prefs.party { icon("person.2.fill", L("نتابع سوا", "Watch together")) { room = true }.overlay(alignment: .topTrailing) { if let n = party.room?.unread, n > 0 { Text("\(n)").font(Ink.f(.caption2, .bold)).padding(5).background(.red, in: Circle()) } } }
                 subMenu; audioMenu; speedMenu
                 icon(prefs.fill ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right", L("ملء الشاشة", "Fill the screen")) { m.fill() }
                 icon("list.bullet", L("المصادر", "Sources")) { sources = true }
@@ -478,7 +478,7 @@ struct PlayerView: View {
             HStack(spacing: 14) {
                 Text(Self.time(drag ?? m.at)); bar; Text(Self.time(m.all))
                 if let e = m.following { Button { m.go(e) } label: { Label(L("التالية", "Next"), systemImage: "forward.end.fill").padding(.horizontal, 15).padding(.vertical, 10).glass(Capsule()) } }
-            }.font(.subheadline.weight(.bold).monospacedDigit())
+            }.font(Ink.f(.subheadline, .bold).monospacedDigit())
         }
         .foregroundStyle(.white).padding(.horizontal, 54).padding(.vertical, 22)
         .background(LinearGradient(colors: [.black.opacity(0.6), .clear, .clear, .black.opacity(0.7)], startPoint: .top, endPoint: .bottom).allowsHitTesting(false))

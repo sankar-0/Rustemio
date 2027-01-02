@@ -118,14 +118,14 @@ struct ProfileView: View {
             LazyVStack(alignment: .leading, spacing: 20) {
                 VStack(spacing: 14) {
                     MyAvatar(size: 112)
-                    TextField(L("اسمك", "Your name"), text: $prefs.nick).font(.title2.weight(.heavy)).multilineTextAlignment(.center).submitLabel(.done).padding(.vertical, 12).background(Ink.card, in: Capsule())
+                    TextField(L("اسمك", "Your name"), text: $prefs.nick).font(Ink.f(.title2, .heavy)).multilineTextAlignment(.center).submitLabel(.done).padding(.vertical, 12).background(Ink.card, in: Capsule())
                         .onChange(of: prefs.nick) { s in if s.count > 24 { prefs.nick = String(s.prefix(24)) } }
-                    PhotosPicker(selection: $photo, matching: .images) { Label(L("صورة من الجوال", "A photo of yours"), systemImage: "photo").font(.subheadline.weight(.bold)).padding(.horizontal, 18).padding(.vertical, 11).glass(Capsule()) }
+                    PhotosPicker(selection: $photo, matching: .images) { Label(L("صورة من الجوال", "A photo of yours"), systemImage: "photo").font(Ink.f(.subheadline, .bold)).padding(.horizontal, 18).padding(.vertical, 11).glass(Capsule()) }
                 }.padding(.horizontal, 18).padding(.top, 10)
                 HStack { Image(systemName: "magnifyingglass").foregroundStyle(Ink.dim); TextField(L("دوّر شخصية أو عمل", "Character or title"), text: $text).autocorrectionDisabled() }.padding(13).background(Ink.card, in: Capsule()).padding(.horizontal, 18)
                 if text.isEmpty {
                     ScrollView(.horizontal, showsIndicators: false) {
-                        HStack(spacing: 8) { ForEach(tabs, id: \.0) { k, n in Button { cat = k; open = nil } label: { Text(n).font(.subheadline.weight(.bold)).foregroundStyle(cat == k ? .black : .white).padding(.horizontal, 15).padding(.vertical, 9).background(cat == k ? AnyShapeStyle(.white) : AnyShapeStyle(Ink.card), in: Capsule()) } } }.padding(.horizontal, 18)
+                        HStack(spacing: 8) { ForEach(tabs, id: \.0) { k, n in Button { cat = k; open = nil } label: { Text(n).font(Ink.f(.subheadline, .bold)).foregroundStyle(cat == k ? .black : .white).padding(.horizontal, 15).padding(.vertical, 9).background(cat == k ? AnyShapeStyle(.white) : AnyShapeStyle(Ink.card), in: Capsule()) } } }.padding(.horizontal, 18)
                     }
                     if cat == 0 || cat == 1 { faces }
                     if cat != 1 { ForEach(sections.filter { cat == 0 || $0.cat == cat }) { row($0) } }
@@ -157,7 +157,7 @@ struct ProfileView: View {
     }
     private var faces: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(L("وجوه", "Faces")).font(.title3.weight(.heavy)).padding(.horizontal, 18)
+            Text(L("وجوه", "Faces")).font(Ink.f(.title3, .heavy)).padding(.horizontal, 18)
             let all = (0..<Avatars.faces).map { k in k < 12 ? k + 12 * (k % 6) : k }.reduce(into: [Int]()) { if !$0.contains($1) { $0.append($1) } }
             if cat == 1 { LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 12)], spacing: 12) { ForEach(0..<Avatars.faces, id: \.self) { face($0) } }.padding(.horizontal, 18) }
             else { ScrollView(.horizontal, showsIndicators: false) { LazyHStack(spacing: 12) { ForEach(all.prefix(24), id: \.self) { face($0) } }.padding(.horizontal, 18) }.frame(height: 72) }
@@ -172,7 +172,7 @@ struct ProfileView: View {
     private func grid(_ l: [Avatars.Item]) -> some View { LazyVGrid(columns: [GridItem(.adaptive(minimum: 68), spacing: 12)], spacing: 12) { ForEach(l) { tile($0) } }.padding(.horizontal, 18) }
     private func row(_ s: Avatars.Section) -> some View {
         VStack(alignment: .leading, spacing: 12) {
-            Button { withAnimation { open = open == s.id ? nil : s.id } } label: { HStack { Text(s.title).font(.title3.weight(.heavy)); Spacer(); if s.items.count > 5 { Text("\(s.items.count)").foregroundStyle(Ink.dim); Image(systemName: open == s.id ? "chevron.up" : "chevron.down").foregroundStyle(Ink.dim) } } }.buttonStyle(.plain).padding(.horizontal, 18)
+            Button { withAnimation { open = open == s.id ? nil : s.id } } label: { HStack { Text(s.title).font(Ink.f(.title3, .heavy)); Spacer(); if s.items.count > 5 { Text("\(s.items.count)").foregroundStyle(Ink.dim); Image(systemName: open == s.id ? "chevron.up" : "chevron.down").foregroundStyle(Ink.dim) } } }.buttonStyle(.plain).padding(.horizontal, 18)
             if open == s.id { grid(s.items) } else { ScrollView(.horizontal, showsIndicators: false) { LazyHStack(spacing: 12) { ForEach(s.items) { tile($0) } }.padding(.horizontal, 18) }.frame(height: 72) }
         }
     }

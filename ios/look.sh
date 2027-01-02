@@ -4,6 +4,8 @@ mkdir -p shots
 ID=io.github.sankar0.rustemio
 U=$(xcrun simctl list devices available | grep "iPhone 17 Pro (" | head -1 | grep -oE "[0-9A-F-]{36}")
 xcrun simctl boot "$U"; xcrun simctl bootstatus "$U" -b > /dev/null
+# Thmanyah is only put in on the computer that the file is sent from; another Arabic font shows here that the place is right.
+A=build/Build/Products/Debug-iphonesimulator/Rustemio.app; mkdir -p $A/fonts; F=$(ls "/System/Library/Fonts/Supplemental/Diwan Kufi.ttc" /System/Library/Fonts/Supplemental/*aghdad* 2> /dev/null | head -1); echo "font: $F"; for w in medium bold black; do cp "$F" $A/fonts/$w.otf; done
 xcrun simctl install "$U" build/Build/Products/Debug-iphonesimulator/Rustemio.app || exit 1
 # The home screen needs a moment to know of it.
 sleep 15

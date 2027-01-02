@@ -40,7 +40,9 @@ final class AppDelegate: NSObject, UIApplicationDelegate {
     @Environment(\.scenePhase) private var phase
     var body: some Scene {
         WindowGroup {
+            let _ = Ink.dress()
             Root()
+                .font(Ink.f(.body))
                 .environmentObject(prefs).environmentObject(store).environmentObject(stage).environmentObject(hearts)
                 .environment(\.layoutDirection, prefs.lang == "ar" ? .rightToLeft : .leftToRight)
                 .environment(\.locale, Locale(identifier: prefs.lang))

@@ -292,22 +292,22 @@ struct PartyView: View {
         .onAppear { party.read() }
     }
     private func wide(_ s: String, _ icon: String, main: Bool = false) -> some View {
-        Label(s, systemImage: icon).font(.headline).foregroundStyle(main ? .black : .white).frame(maxWidth: .infinity).padding(.vertical, 15)
+        Label(s, systemImage: icon).font(Ink.f(.headline)).foregroundStyle(main ? .black : .white).frame(maxWidth: .infinity).padding(.vertical, 15)
             .background { if main { Capsule().fill(.white) } }.modifier(OnlyGlass(on: !main))
     }
     @ViewBuilder private var outside: some View {
         Image(systemName: "person.2.wave.2.fill").font(.system(size: 46)).padding(.top, 30)
         Text(L("الجوال والكمبيوتر يدخلون نفس الغرفة. كل واحد يشغّل من مصادره، والوقت واحد عندكم كلكم.", "Phones and computers share the same rooms. Everyone plays from their own sources, on the same second.")).foregroundStyle(Ink.dim).multilineTextAlignment(.center)
-        TextField("ABCDE-FGHJK", text: $code).font(.title2.weight(.heavy).monospaced()).multilineTextAlignment(.center).textInputAutocapitalization(.characters).autocorrectionDisabled().environment(\.layoutDirection, .leftToRight)
+        TextField("ABCDE-FGHJK", text: $code).font(Ink.f(.title2, .heavy).monospaced()).multilineTextAlignment(.center).textInputAutocapitalization(.characters).autocorrectionDisabled().environment(\.layoutDirection, .leftToRight)
             .padding(.vertical, 16).background(Ink.card, in: RoundedRectangle(cornerRadius: 18))
-        if bad { Text(L("الكود ناقص أو فيه خطأ", "That code is not complete")).font(.footnote).foregroundStyle(.red) }
+        if bad { Text(L("الكود ناقص أو فيه خطأ", "That code is not complete")).font(Ink.f(.footnote)).foregroundStyle(.red) }
         Button { if let c = Seal.find(code) { bad = false; party.start(c) } else { bad = true } } label: { wide(L("ادخل", "Join"), "arrow.right.circle.fill", main: true) }
         Button { party.start() } label: { wide(L("سوّ غرفة جديدة", "New room"), "plus") }
-        Text(L("الدردشة والأسماء واللي تتابعونه كله مشفّر بالكود", "Chat, names and titles are sealed with the code")).font(.footnote).foregroundStyle(Ink.dim)
+        Text(L("الدردشة والأسماء واللي تتابعونه كله مشفّر بالكود", "Chat, names and titles are sealed with the code")).font(Ink.f(.footnote)).foregroundStyle(Ink.dim)
     }
     @ViewBuilder private func inside(_ r: Party.Room) -> some View {
         Text(Seal.show(r.code)).font(.system(size: 32, weight: .black, design: .monospaced)).textSelection(.enabled).padding(.top, 10)
-        Text(!r.linked ? L("نتصل بالغرفة…", "Connecting…") : r.members.isEmpty ? L("أرسل الكود لأخوياك، وشغّل أي فيلم أو حلقة", "Send the code, then play anything") : L("أي فيلم أو حلقة تشغّلها تنفتح عندكم كلكم", "Whatever you play opens for everyone")).font(.subheadline).foregroundStyle(Ink.dim).multilineTextAlignment(.center)
+        Text(!r.linked ? L("نتصل بالغرفة…", "Connecting…") : r.members.isEmpty ? L("أرسل الكود لأخوياك، وشغّل أي فيلم أو حلقة", "Send the code, then play anything") : L("أي فيلم أو حلقة تشغّلها تنفتح عندكم كلكم", "Whatever you play opens for everyone")).font(Ink.f(.subheadline)).foregroundStyle(Ink.dim).multilineTextAlignment(.center)
         ShareLink(item: L("تعال نتابع سوا في Rustemio. كود الغرفة: ", "Watch with me in Rustemio. Party code: ") + Seal.show(r.code)) { wide(L("أرسل الدعوة", "Invite"), "square.and.arrow.up", main: true) }
         VStack(spacing: 12) {
             person(prefs.shownName + L(" (أنت)", " (you)"), prefs.face, prefs.picture, r.here, r, own: true)
@@ -328,8 +328,8 @@ struct PartyView: View {
     private func person(_ name: String, _ face: Int, _ url: String, _ h: PartyHere, _ r: Party.Room, own: Bool) -> some View {
         HStack(spacing: 12) {
             AvatarView(face: face, url: url, name: name, size: 40, own: own)
-            Text(name).font(.headline).lineLimit(1); Spacer()
-            Text(h == .busy ? L("يحمّل", "Loading") : h == .away ? L("في الغرفة", "In the room") : r.st.play ? L("يتابع", "Watching") : L("موقّف", "Paused")).font(.caption.weight(.semibold)).foregroundStyle(Ink.dim)
+            Text(name).font(Ink.f(.headline)).lineLimit(1); Spacer()
+            Text(h == .busy ? L("يحمّل", "Loading") : h == .away ? L("في الغرفة", "In the room") : r.st.play ? L("يتابع", "Watching") : L("موقّف", "Paused")).font(Ink.f(.caption, .semibold)).foregroundStyle(Ink.dim)
         }
     }
 }

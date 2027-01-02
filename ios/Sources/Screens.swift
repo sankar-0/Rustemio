@@ -23,7 +23,7 @@ struct CardView: View {
                 }
                 .clipShape(RoundedRectangle(cornerRadius: 14, style: .continuous))
                 .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).stroke(.white.opacity(0.08)))
-            Text(name).font(.footnote.weight(.semibold)).lineLimit(1).frame(width: width)
+            Text(name).font(Ink.f(.footnote, .semibold)).lineLimit(1).frame(width: width)
         }
         .contentShape(Rectangle())
         .task(id: "\(item.id)\(prefs.arabic)") { ar = prefs.arabic ? await Arabic.shared.get(item.type, item.id) : nil }
@@ -37,7 +37,7 @@ struct RowView: View {
     var body: some View {
         if !items.isEmpty {
             VStack(alignment: .leading, spacing: 12) {
-                Text(title).font(.title3.weight(.heavy)).padding(.horizontal, 18)
+                Text(title).font(Ink.f(.title3, .heavy)).padding(.horizontal, 18)
                 ScrollView(.horizontal, showsIndicators: false) {
                     LazyHStack(alignment: .top, spacing: 12) {
                         ForEach(items) { i in
@@ -111,7 +111,7 @@ struct HomeTop: View {
             Spacer()
             if prefs.party {
                 NavigationLink { PartyView() } label: {
-                    HStack(spacing: 7) { Image(systemName: "person.2.fill"); if let r = party.room { Text("\(r.members.count + 1)") } }.font(.subheadline.weight(.bold)).frame(minWidth: 46, minHeight: 46).padding(.horizontal, party.room == nil ? 0 : 12).glass(Capsule())
+                    HStack(spacing: 7) { Image(systemName: "person.2.fill"); if let r = party.room { Text("\(r.members.count + 1)") } }.font(Ink.f(.subheadline, .bold)).frame(minWidth: 46, minHeight: 46).padding(.horizontal, party.room == nil ? 0 : 12).glass(Capsule())
                 }.accessibilityLabel(L("نتابع سوا", "Watch together"))
             }
         }.padding(.horizontal, 16).padding(.top, 4)
@@ -121,7 +121,7 @@ struct HomeTop: View {
 struct PartyNote: View {
     @ObservedObject private var party = Party.shared
     var body: some View {
-        if !party.note.isEmpty { Text(party.note).font(.subheadline.weight(.bold)).lineLimit(2).padding(.horizontal, 18).padding(.vertical, 11).glass(Capsule()).padding(.top, 8).allowsHitTesting(false).transition(.opacity) }
+        if !party.note.isEmpty { Text(party.note).font(Ink.f(.subheadline, .bold)).lineLimit(2).padding(.horizontal, 18).padding(.vertical, 11).glass(Capsule()).padding(.top, 8).allowsHitTesting(false).transition(.opacity) }
     }
 }
 
@@ -147,9 +147,9 @@ struct Hero: View {
                 .id(i.id).transition(.opacity)
                 VStack(spacing: 12) {
                     TitleArt(name: (a?.name).flatMap { $0.isEmpty ? nil : $0 } ?? i.name, logo: (a?.logo).flatMap { $0.isEmpty ? nil : $0 } ?? i.logo)
-                    Text([i.year, i.rating.isEmpty ? "" : "★ \(i.rating)"].filter { !$0.isEmpty }.joined(separator: "  ·  ")).font(.footnote.weight(.bold)).foregroundStyle(Ink.dim)
+                    Text([i.year, i.rating.isEmpty ? "" : "★ \(i.rating)"].filter { !$0.isEmpty }.joined(separator: "  ·  ")).font(Ink.f(.footnote, .bold)).foregroundStyle(Ink.dim)
                     NavigationLink(value: i) {
-                        Label(L("شاهد", "Watch"), systemImage: "play.fill").font(.headline).foregroundStyle(.black).padding(.horizontal, 34).padding(.vertical, 13).background(.white, in: Capsule())
+                        Label(L("شاهد", "Watch"), systemImage: "play.fill").font(Ink.f(.headline)).foregroundStyle(.black).padding(.horizontal, 34).padding(.vertical, 13).background(.white, in: Capsule())
                     }
                     HStack(spacing: 6) { ForEach(items.indices, id: \.self) { n in Capsule().fill(.white.opacity(n == at ? 1 : 0.28)).frame(width: n == at ? 20 : 7, height: 5) } }.padding(.top, 4)
                 }.padding(.horizontal, 24).id("t" + i.id).transition(.opacity)
@@ -180,7 +180,7 @@ struct TitleArt: View {
     var body: some View {
         Group {
             if let image { Image(uiImage: image).resizable().scaledToFit().frame(maxWidth: 270, maxHeight: 110) }
-            else { Text(name).font(.system(size: 32, weight: .black)).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.6) }
+            else { Text(name).font(Ink.f(size: 32, .black)).multilineTextAlignment(.center).lineLimit(2).minimumScaleFactor(0.6) }
         }
         .accessibilityLabel(name)
         .task(id: logo) {
@@ -211,7 +211,7 @@ struct SearchView: View {
             if found.isEmpty {
                 VStack(spacing: 14) {
                     if busy { ProgressView() } else {
-                        Image(systemName: "magnifyingglass").font(.largeTitle).foregroundStyle(Ink.dim)
+                        Image(systemName: "magnifyingglass").font(Ink.f(.largeTitle)).foregroundStyle(Ink.dim)
                         Text(text.isEmpty ? L("اكتب اسم فيلم أو مسلسل أو أنمي، بالعربي أو الإنجليزي", "Type a film, series or anime") : L("ما لقينا شي بهذا الاسم", "Nothing found")).foregroundStyle(Ink.dim).multilineTextAlignment(.center)
                     }
                 }.padding(40).padding(.top, 60).frame(maxWidth: .infinity)

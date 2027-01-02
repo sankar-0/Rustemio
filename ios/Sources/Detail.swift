@@ -83,10 +83,10 @@ struct DetailView: View {
                 VStack(spacing: 14) {
                     TitleArt(name: m.name, logo: m.logo)
                     marks
-                    if !m.genres.isEmpty { Text(m.genres.prefix(4).joined(separator: "  ·  ")).font(.footnote.weight(.semibold)).foregroundStyle(Ink.dim) }
+                    if !m.genres.isEmpty { Text(m.genres.prefix(4).joined(separator: "  ·  ")).font(Ink.f(.footnote, .semibold)).foregroundStyle(Ink.dim) }
                     buttons
                 }.padding(.top, 250)
-                if !m.desc.isEmpty { Text(m.desc).font(.callout).foregroundStyle(.white.opacity(0.86)).lineSpacing(4).frame(maxWidth: .infinity, alignment: .leading) }
+                if !m.desc.isEmpty { Text(m.desc).font(Ink.f(.callout)).foregroundStyle(.white.opacity(0.86)).lineSpacing(4).frame(maxWidth: .infinity, alignment: .leading) }
                 if !m.ready { ProgressView().padding(30) }
                 if !m.episodes.isEmpty { list }
                 if m.ready { AroundView(item: m.item).padding(.horizontal, -18) }
@@ -114,7 +114,7 @@ struct DetailView: View {
             if !m.item.rating.isEmpty { mark("IMDb", Color(red: 0.96, green: 0.77, blue: 0.09), .black, m.item.rating) }
             if !m.item.year.isEmpty { Text(m.item.year) }
             if !m.runtime.isEmpty { Text(m.runtime) }
-        }.font(.subheadline.weight(.bold)).environment(\.layoutDirection, .leftToRight)
+        }.font(Ink.f(.subheadline, .bold)).environment(\.layoutDirection, .leftToRight)
     }
     private func mark(_ s: String, _ c: Color, _ ink: Color, _ v: String) -> some View {
         HStack(spacing: 6) { Text(s).font(.system(size: 11, weight: .black)).foregroundStyle(ink).padding(.horizontal, 5).padding(.vertical, 2).background(c, in: RoundedRectangle(cornerRadius: 4)); Text(v) }
@@ -123,7 +123,7 @@ struct DetailView: View {
     private var buttons: some View {
         HStack(spacing: 9) {
             Button { play(target.id, target.label) } label: {
-                Label([store.place(m.item.id, target.id) > 0 ? L("أكمل", "Resume") : L("شاهد", "Watch"), target.label].filter { !$0.isEmpty }.joined(separator: " "), systemImage: "play.fill").font(.headline).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(.black).padding(.horizontal, 20).padding(.vertical, 14).background(.white, in: Capsule())
+                Label([store.place(m.item.id, target.id) > 0 ? L("أكمل", "Resume") : L("شاهد", "Watch"), target.label].filter { !$0.isEmpty }.joined(separator: " "), systemImage: "play.fill").font(Ink.f(.headline)).lineLimit(1).minimumScaleFactor(0.7).foregroundStyle(.black).padding(.horizontal, 20).padding(.vertical, 14).background(.white, in: Capsule())
             }.disabled(!m.ready && m.item.type != "movie")
             round("list.bullet", L("المصادر", "Sources")) { pick = target }
             round(hearts.has(m.item) ? "heart.fill" : "heart", L("المفضلة", "Favorites")) { hearts.toggle(m.item) }
@@ -131,16 +131,16 @@ struct DetailView: View {
         }
     }
     private func round(_ icon: String, _ name: String, _ go: @escaping () -> Void) -> some View {
-        Button(action: go) { Image(systemName: icon).font(.headline).frame(width: 48, height: 48).glass(Circle()) }.accessibilityLabel(name)
+        Button(action: go) { Image(systemName: icon).font(Ink.f(.headline)).frame(width: 48, height: 48).glass(Circle()) }.accessibilityLabel(name)
     }
     private var list: some View {
         VStack(alignment: .leading, spacing: 14) {
-            Text(L("الحلقات", "Episodes")).font(.title3.weight(.heavy))
+            Text(L("الحلقات", "Episodes")).font(Ink.f(.title3, .heavy))
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 8) {
                     ForEach(m.seasons, id: \.self) { s in
                         Button { withAnimation { season = s } } label: {
-                            Text(s == 0 ? L("حلقات خاصة", "Specials") : L("الموسم \(s)", "Season \(s)")).font(.subheadline.weight(.bold)).foregroundStyle(season == s ? .black : .white).padding(.horizontal, 15).padding(.vertical, 9).background(season == s ? AnyShapeStyle(.white) : AnyShapeStyle(Ink.card), in: Capsule())
+                            Text(s == 0 ? L("حلقات خاصة", "Specials") : L("الموسم \(s)", "Season \(s)")).font(Ink.f(.subheadline, .bold)).foregroundStyle(season == s ? .black : .white).padding(.horizontal, 15).padding(.vertical, 9).background(season == s ? AnyShapeStyle(.white) : AnyShapeStyle(Ink.card), in: Capsule())
                         }
                     }
                 }
@@ -154,9 +154,9 @@ struct DetailView: View {
             HStack(alignment: .top, spacing: 12) {
                 Pic(url: e.thumb, width: 140).frame(width: 138, height: 78).clipShape(RoundedRectangle(cornerRadius: 10, style: .continuous))
                 VStack(alignment: .leading, spacing: 4) {
-                    Text(e.name.isEmpty ? L("الحلقة \(e.number)", "Episode \(e.number)") : e.name).font(.subheadline.weight(.bold)).lineLimit(1)
-                    Text([L("الحلقة \(e.number)", "Episode \(e.number)"), e.date.map { $0.formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: prefs.lang == "ar" ? "ar_SA@calendar=gregorian;numbers=latn" : "en"))) } ?? ""].filter { !$0.isEmpty }.joined(separator: "  ·  ")).font(.caption.weight(.semibold)).foregroundStyle(Ink.dim)
-                    Text(e.desc).font(.caption).foregroundStyle(Ink.dim).lineLimit(2).multilineTextAlignment(.leading)
+                    Text(e.name.isEmpty ? L("الحلقة \(e.number)", "Episode \(e.number)") : e.name).font(Ink.f(.subheadline, .bold)).lineLimit(1)
+                    Text([L("الحلقة \(e.number)", "Episode \(e.number)"), e.date.map { $0.formatted(.dateTime.day().month(.wide).year().locale(Locale(identifier: prefs.lang == "ar" ? "ar_SA@calendar=gregorian;numbers=latn" : "en"))) } ?? ""].filter { !$0.isEmpty }.joined(separator: "  ·  ")).font(Ink.f(.caption, .semibold)).foregroundStyle(Ink.dim)
+                    Text(e.desc).font(Ink.f(.caption)).foregroundStyle(Ink.dim).lineLimit(2).multilineTextAlignment(.leading)
                 }
                 Spacer(minLength: 0)
             }.opacity(soon ? 0.5 : 1).contentShape(Rectangle())
@@ -177,14 +177,14 @@ struct SourcesSheet: View {
                 ForEach(found.list) { s in
                     Button { dismiss(); DispatchQueue.main.asyncAfter(deadline: .now() + 0.45) { choose(s) } } label: {
                         VStack(alignment: .leading, spacing: 5) {
-                            HStack { Text(s.res > 0 ? (s.res == 2160 ? "4K" : "\(s.res)p") : L("جودة غير معروفة", "Unknown quality")).font(.headline); Spacer(); Text(s.addon).font(.caption).foregroundStyle(Ink.dim) }
-                            Text(s.title).font(.caption).foregroundStyle(Ink.dim).lineLimit(4)
+                            HStack { Text(s.res > 0 ? (s.res == 2160 ? "4K" : "\(s.res)p") : L("جودة غير معروفة", "Unknown quality")).font(Ink.f(.headline)); Spacer(); Text(s.addon).font(Ink.f(.caption)).foregroundStyle(Ink.dim) }
+                            Text(s.title).font(Ink.f(.caption)).foregroundStyle(Ink.dim).lineLimit(4)
                         }
                     }.listRowBackground(Ink.card)
                 }
                 if !done { HStack { Spacer(); ProgressView(); Spacer() }.listRowBackground(Color.clear) }
                 else if found.list.isEmpty { Text(Self.none(found.torrents)).foregroundStyle(Ink.dim).listRowBackground(Color.clear) }
-                else if found.torrents > 0 { Text(L("فيه \(found.torrents) مصدر تورنت مخفي، شغّل التورنت من الإعدادات", "\(found.torrents) torrents are hidden; turn them on in Settings")).font(.caption).foregroundStyle(Ink.dim).listRowBackground(Color.clear) }
+                else if found.torrents > 0 { Text(L("فيه \(found.torrents) مصدر تورنت مخفي، شغّل التورنت من الإعدادات", "\(found.torrents) torrents are hidden; turn them on in Settings")).font(Ink.f(.caption)).foregroundStyle(Ink.dim).listRowBackground(Color.clear) }
             }
             .scrollContentBackground(.hidden)
             .navigationTitle(L("المصادر", "Sources")).navigationBarTitleDisplayMode(.inline)

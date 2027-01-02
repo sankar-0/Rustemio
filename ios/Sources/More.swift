@@ -16,15 +16,15 @@ struct AroundView: View {
         VStack(alignment: .leading, spacing: 26) {
             if prefs.offers, !a.at.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(L("وين ينعرض", "Where to watch")).font(.title3.weight(.heavy)).padding(.horizontal, 18)
-                    ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 10) { ForEach(a.at) { o in Link(destination: o.url) { HStack(spacing: 9) { Pic(url: o.icon, width: 34).frame(width: 34, height: 34).clipShape(RoundedRectangle(cornerRadius: 8)); Text(o.name).font(.subheadline.weight(.bold)) }.padding(8).padding(.trailing, 6).background(Ink.card, in: RoundedRectangle(cornerRadius: 14)) } } }.padding(.horizontal, 18) }
+                    Text(L("وين ينعرض", "Where to watch")).font(Ink.f(.title3, .heavy)).padding(.horizontal, 18)
+                    ScrollView(.horizontal, showsIndicators: false) { HStack(spacing: 10) { ForEach(a.at) { o in Link(destination: o.url) { HStack(spacing: 9) { Pic(url: o.icon, width: 34).frame(width: 34, height: 34).clipShape(RoundedRectangle(cornerRadius: 8)); Text(o.name).font(Ink.f(.subheadline, .bold)) }.padding(8).padding(.trailing, 6).background(Ink.card, in: RoundedRectangle(cornerRadius: 14)) } } }.padding(.horizontal, 18) }
                 }
             }
             if prefs.cast, !a.cast.isEmpty {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(L("طاقم العمل", "Cast")).font(.title3.weight(.heavy)).padding(.horizontal, 18)
+                    Text(L("طاقم العمل", "Cast")).font(Ink.f(.title3, .heavy)).padding(.horizontal, 18)
                     ScrollView(.horizontal, showsIndicators: false) { LazyHStack(alignment: .top, spacing: 14) { ForEach(a.cast) { p in NavigationLink { PersonView(name: p.name) } label: {
-                        VStack(spacing: 5) { Pic(url: p.photo, width: 76).frame(width: 76, height: 76).clipShape(Circle()); Text(p.name).font(.caption.weight(.bold)).lineLimit(1); Text(p.role).font(.caption2).foregroundStyle(Ink.dim).lineLimit(1) }.frame(width: 88)
+                        VStack(spacing: 5) { Pic(url: p.photo, width: 76).frame(width: 76, height: 76).clipShape(Circle()); Text(p.name).font(Ink.f(.caption, .bold)).lineLimit(1); Text(p.role).font(Ink.f(.caption2)).foregroundStyle(Ink.dim).lineLimit(1) }.frame(width: 88)
                     }.buttonStyle(.plain) } }.padding(.horizontal, 18) }
                 }
             }
@@ -55,8 +55,8 @@ struct PersonView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
                 if !done { ProgressView().frame(maxWidth: .infinity).padding(60) } else if films.isEmpty && shows.isEmpty { Text(L("ما لقينا أعماله", "Nothing found")).foregroundStyle(Ink.dim).frame(maxWidth: .infinity).padding(60) }
-                if !films.isEmpty { Text(L("أفلام", "Movies")).font(.title3.weight(.heavy)).padding(.horizontal, 18); Grid(items: films) }
-                if !shows.isEmpty { Text(L("مسلسلات", "Series")).font(.title3.weight(.heavy)).padding(.horizontal, 18); Grid(items: shows) }
+                if !films.isEmpty { Text(L("أفلام", "Movies")).font(Ink.f(.title3, .heavy)).padding(.horizontal, 18); Grid(items: films) }
+                if !shows.isEmpty { Text(L("مسلسلات", "Series")).font(Ink.f(.title3, .heavy)).padding(.horizontal, 18); Grid(items: shows) }
             }.padding(.vertical, 14)
         }
         .background(Ink.bg.ignoresSafeArea()).navigationTitle(name).navigationBarTitleDisplayMode(.inline)
@@ -67,17 +67,17 @@ struct PersonView: View {
 /// What each streaming service has.
 struct ServicesRow: View {
     /// In the order the engine knows them by.
-    static let all: [(String, Color)] = [("Netflix", Color(red: 0.9, green: 0.04, blue: 0.08)), ("Disney+", Color(red: 0.07, green: 0.3, blue: 0.8)), ("Prime Video", Color(red: 0, green: 0.55, blue: 0.85)), ("Apple TV+", Color(white: 0.55)), ("Max", Color(red: 0.25, green: 0.2, blue: 0.9)), ("OSN+", Color(red: 0.75, green: 0.1, blue: 0.45)), ("Shahid", Color(red: 0.1, green: 0.7, blue: 0.55)), ("Hulu", Color(red: 0.1, green: 0.8, blue: 0.45)), ("Crunchyroll", Color(red: 0.5, green: 0.48, blue: 0.56)), ("STARZ", Color(red: 0.1, green: 0.5, blue: 0.5)), ("AMC+", Color(red: 0.35, green: 0.4, blue: 0.45))]
+    static let all = ["Netflix", "Disney+", "Prime Video", "Apple TV+", "Max", "OSN+", "Shahid", "Hulu", "Crunchyroll", "STARZ", "AMC+"]
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(L("المنصات", "Services")).font(.title3.weight(.heavy)).padding(.horizontal, 18)
+            Text(L("المنصات", "Services")).font(Ink.f(.title3, .heavy)).padding(.horizontal, 18)
             ScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 11) {
                     ForEach(Self.all.indices, id: \.self) { i in
                         NavigationLink { ServiceView(i: i) } label: {
-                            Text(Self.all[i].0).font(.headline.weight(.black)).frame(width: 138, height: 76)
-                                .background(LinearGradient(colors: [Self.all[i].1.opacity(0.55), Self.all[i].1.opacity(0.12)], startPoint: .topLeading, endPoint: .bottomTrailing), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
-                                .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous).stroke(.white.opacity(0.12)))
+                            Group { if let p = UIImage(named: "service-\(i)") { Image(uiImage: p).resizable().scaledToFit().frame(width: 122) } else { Text(Self.all[i]).font(Ink.f(.headline, .black)) } }
+                                .frame(width: 138, height: 76).background(Ink.card, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                                .accessibilityElement(children: .ignore).accessibilityLabel(Self.all[i])
                         }.buttonStyle(.plain)
                     }
                 }.padding(.horizontal, 18)
@@ -96,9 +96,9 @@ struct ServiceView: View {
             Picker("", selection: $series) { Text(L("أفلام", "Movies")).tag(false); Text(L("مسلسلات", "Series")).tag(true) }.pickerStyle(.segmented).padding(.horizontal, 16).padding(.bottom, 8)
             Grid(items: items)
             if busy { ProgressView().padding(40) } else if items.isEmpty { Text(L("ما جانا شي من هذه المنصة الآن", "Nothing came from this service now")).foregroundStyle(Ink.dim).padding(50) }
-            else if next != nil { Button { Task { await more() } } label: { Text(L("المزيد", "More")).font(.headline).padding(.horizontal, 30).padding(.vertical, 12).glass(Capsule()) }.padding(24) }
+            else if next != nil { Button { Task { await more() } } label: { Text(L("المزيد", "More")).font(Ink.f(.headline)).padding(.horizontal, 30).padding(.vertical, 12).glass(Capsule()) }.padding(24) }
         }
-        .background(Ink.bg.ignoresSafeArea()).navigationTitle(ServicesRow.all[i].0).navigationBarTitleDisplayMode(.inline)
+        .background(Ink.bg.ignoresSafeArea()).navigationTitle(ServicesRow.all[i]).navigationBarTitleDisplayMode(.inline)
         .task(id: series) { items = []; next = ""; busy = false; await more() }
     }
     private func more() async {
@@ -121,14 +121,14 @@ struct SetsRow: View {
         Group {
             if items.isEmpty { Color.clear.frame(height: 1) } else {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text(L("سلاسل الأفلام", "Film collections")).font(.title3.weight(.heavy)).padding(.horizontal, 18)
+                    Text(L("سلاسل الأفلام", "Film collections")).font(Ink.f(.title3, .heavy)).padding(.horizontal, 18)
                     ScrollView(.horizontal, showsIndicators: false) {
                         LazyHStack(spacing: 12) {
                             ForEach(items) { i in
                                 NavigationLink { SetView(item: i) } label: {
                                     Pic(url: i.bg, width: 220).frame(width: 220, height: 124)
                                         .overlay(LinearGradient(colors: [.clear, .black.opacity(0.8)], startPoint: .center, endPoint: .bottom))
-                                        .overlay(alignment: .bottomLeading) { Text(i.name).font(.subheadline.weight(.heavy)).lineLimit(1).padding(11) }
+                                        .overlay(alignment: .bottomLeading) { Text(i.name).font(Ink.f(.subheadline, .heavy)).lineLimit(1).padding(11) }
                                         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
                                 }.buttonStyle(.plain)
                             }

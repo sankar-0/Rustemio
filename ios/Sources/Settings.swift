@@ -6,7 +6,7 @@ struct SettingsView: View {
     private static let langs = ["ara", "eng", "jpn", "kor", "tur", "fre", "ger", "spa", "ita", "hin"]
     var body: some View {
         List {
-            Section { NavigationLink { ProfileView() } label: { HStack(spacing: 14) { MyAvatar(size: 58); VStack(alignment: .leading, spacing: 3) { Text(prefs.shownName).font(.title3.weight(.heavy)); Text(L("غيّر الاسم والصورة", "Change name and picture")).font(.caption).foregroundStyle(Ink.dim) } } } }.listRowBackground(Ink.card)
+            Section { NavigationLink { ProfileView() } label: { HStack(spacing: 14) { MyAvatar(size: 58); VStack(alignment: .leading, spacing: 3) { Text(prefs.shownName).font(Ink.f(.title3, .heavy)); Text(L("غيّر الاسم والصورة", "Change name and picture")).font(Ink.f(.caption)).foregroundStyle(Ink.dim) } } } }.listRowBackground(Ink.card)
             Section(L("حساب ستريميو", "Stremio account")) {
                 if store.signedIn {
                     Label(store.email.isEmpty ? L("مسجل دخولك", "Signed in") : store.email, systemImage: "person.crop.circle.fill")
@@ -96,7 +96,7 @@ struct AddonsView: View {
                 ForEach(store.addons) { a in
                     HStack(spacing: 12) {
                         Pic(url: a.manifest["logo"].s, width: 40).frame(width: 40, height: 40).clipShape(RoundedRectangle(cornerRadius: 9))
-                        VStack(alignment: .leading, spacing: 2) { Text(a.name).font(.headline); Text(a.manifest["description"].s).font(.caption).foregroundStyle(Ink.dim).lineLimit(2) }
+                        VStack(alignment: .leading, spacing: 2) { Text(a.name).font(Ink.f(.headline)); Text(a.manifest["description"].s).font(Ink.f(.caption)).foregroundStyle(Ink.dim).lineLimit(2) }
                     }.swipeActions { if store.isOwn(a) { Button(L("حذف", "Remove"), role: .destructive) { store.remove(a) } } }
                 }
             }.listRowBackground(Ink.card)
